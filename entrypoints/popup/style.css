@@ -1,0 +1,30 @@
+* { box-sizing:border-box }
+:root { --ink:#1b1a19; --white:#fffdf8; --c:#f9d65c; --veil:#1b1a1914; color-scheme:light }
+body { margin:0; width:374px; background:var(--c); color:var(--ink); font:500 15px/1.45 ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif; -webkit-font-smoothing:antialiased }
+header { display:flex; align-items:center; gap:10px; padding:16px 20px 6px; font-size:17px }
+header span { margin-left:auto; padding:4px 12px; border-radius:14px; font-size:13px; font-weight:600; background:var(--veil) }
+form,.content { padding:10px 20px 18px }
+h1 { margin:0; font-size:23px; line-height:1.25 }
+p,footer { margin:3px 0 0; font-size:14px }
+fieldset { padding:0; margin:0; border:0; min-width:0 }
+label { display:block; font-weight:600; font-size:14px; margin:15px 0 0 }
+input,select,button { display:block; border:0; border-radius:18px; background:var(--white); color:inherit; width:100%; font:inherit }
+input,select { margin-top:6px; padding:0 14px; height:46px; font-size:16px }
+select { border-right:14px solid transparent }
+input::placeholder { color:#6d6964; opacity:1 }
+:focus-visible { outline:3px solid var(--ink); outline-offset:2px }
+button { cursor:pointer; font-weight:600; min-height:44px; padding:0 14px }
+.switch { display:flex; gap:4px; padding:4px; margin-top:15px; border-radius:22px; background:var(--veil) }
+.switch button { background:transparent; min-height:38px }
+.switch [aria-pressed=true] { background:var(--white) }
+.key { position:relative }
+.key input { padding-right:70px }
+.key button { position:absolute; right:4px; top:4px; width:auto; min-height:38px; background:transparent }
+.primary { margin-top:20px; min-height:54px; border-radius:27px; font-size:17px; font-weight:700; color:var(--white); background:var(--ink) }
+.primary b { margin-left:5px }
+.reset { margin-top:8px; background:transparent }
+.reset:hover { background:var(--veil) }
+button:disabled { opacity:.5; cursor:default }
+footer { padding:0 14px 16px; text-align:center }
+a { color:inherit; text-underline-offset:3px }
+[role=status] { margin-top:12px; font-weight:600 }

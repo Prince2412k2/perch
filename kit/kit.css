@@ -1,0 +1,62 @@
+:host { all: initial }
+.ui, .ui *, .ui *::before, .ui *::after { box-sizing: border-box }
+.ui { font: 400 var(--size)/1.45 var(--font); color: var(--ink); text-align: left; -webkit-font-smoothing: antialiased } .ui:not(.layer) { container-type: inline-size }
+.ui.full { width: 100%; height: 100%; background: var(--bg); overflow: hidden }
+.ui :where(h1,h2,h3,p,ul,ol,figure) { margin: 0; padding: 0; font: inherit; list-style: none }
+.ui :where(h1,h2,h3) { font-family: var(--display); font-weight: 600; line-height: 1.2; text-wrap: balance }
+.ui :where(button,input,select,textarea) { font: inherit; color: inherit; margin: 0 }
+.ui :where(button) { background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit }
+.ui :where(a) { color: var(--accent-text) }
+.ui :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px }
+.ui .k-field :focus-visible { outline: 0 }
+.ui ::selection { background: var(--accent-soft) }
+.ui * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.k-icon { width: 1.15em; height: 1.15em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+.k-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid transparent; font-weight: 500; white-space: nowrap; transition: background .12s, border-color .12s }
+.k-btn[data-kind=solid] { background: var(--accent); color: var(--on-accent) } .k-btn[data-kind=solid]:hover { filter: brightness(1.08) }
+.k-btn[data-kind=outline] { border-color: var(--line-strong) } .k-btn:is([data-kind=outline],[data-kind=quiet]):hover, .k-btn[aria-pressed=true] { background: var(--hover) }
+.k-btn[data-square] { width: 32px; padding: 0; color: var(--muted) } .k-btn[data-square]:hover, .k-btn[aria-pressed=true] { color: var(--ink) }
+.k-btn[data-size=small] { height: 26px; padding: 0 8px; font-size: .92em } .k-btn[data-square][data-size=small] { width: 26px; padding: 0 }
+.k-btn:disabled { opacity: .45; cursor: default }
+.k-field { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--muted); min-width: 0 }
+.k-field[data-bare] { border-color: transparent; background: none } .k-field:focus-within { border-color: var(--accent-text) }
+.k-field input, .k-field select { flex: 1; min-width: 0; width: 100%; height: 100%; border: 0; background: none; outline: 0; color: var(--ink) } .k-field input::placeholder { color: var(--muted); opacity: 1 }
+.k-field select option { background: var(--raised) }
+.k-switch { display: inline-flex; align-items: center; gap: 9px; cursor: pointer } .k-switch input { appearance: none; width: 30px; height: 18px; border-radius: 9px; background: var(--line-strong); position: relative; cursor: pointer; transition: background .15s }
+.k-switch input::after { content: ''; position: absolute; inset: 2px auto 2px 2px; width: 14px; border-radius: 50%; background: var(--bg); transition: transform .15s } .k-switch input:checked { background: var(--accent) } .k-switch input:checked::after { transform: translateX(12px); background: var(--on-accent) }
+.k-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none } .k-tabs button { height: 32px; padding: 0 10px; color: var(--muted); white-space: nowrap; border-radius: var(--r-sm) } .k-tabs button:hover { color: var(--ink) }
+.k-tabs[data-look=line] { gap: 18px } .k-tabs[data-look=line] button { padding: 0; border-radius: 0; border-bottom: 2px solid transparent } .k-tabs [aria-selected=true] { color: var(--ink); font-weight: 600 }
+.k-tabs[data-look=line] [aria-selected=true] { border-color: var(--accent-text) } .k-tabs[data-look=pill] [aria-selected=true] { background: var(--active) } .k-tabs small { margin-left: 3px; color: var(--muted); font-size: .86em; font-weight: 400 }
+.k-list { overflow-y: auto; min-height: 0; flex: 1; outline-offset: -2px }
+.k-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; column-gap: 12px; min-height: var(--row); padding: var(--gap) 14px; cursor: pointer; border-bottom: 1px solid var(--line); position: relative }
+.k-row:hover { background: var(--hover) } .k-row[aria-selected=true] { background: var(--accent-soft) } .k-row[data-lead=none] { grid-template-columns: minmax(0,1fr) auto }
+.k-row .k-main { min-width: 0; display: grid; gap: 1px } .k-row .k-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .k-row .k-note { color: var(--muted) } .k-row[data-strong] .k-title { font-weight: 650 }
+.k-row .k-meta { color: var(--muted); font-size: .88em; font-variant-numeric: tabular-nums; white-space: nowrap } .k-row .k-actions { display: none; gap: 2px } .k-row:is(:hover,:focus-within) .k-actions { display: flex } .k-row:is(:hover,:focus-within):has(.k-actions) .k-meta { display: none }
+.k-row[data-layout=wide] .k-main { grid-template-columns: minmax(90px,170px) minmax(0,1fr); column-gap: 14px; align-items: baseline } @container (max-width: 620px) { .k-row[data-layout=wide] .k-main { grid-template-columns: minmax(0,1fr) } }
+.k-avatar { display: grid; place-items: center; border-radius: 50%; font-weight: 600; flex: none; overflow: hidden } .k-avatar img { width: 100%; height: 100%; object-fit: cover }
+.k-tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 99px; background: var(--active); color: var(--muted); font-size: .84em; white-space: nowrap } .k-tag[data-tone=accent] { background: var(--accent-soft); color: var(--ink) } .k-tag:is([data-tone=good],[data-tone=warn],[data-tone=bad])::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--tone) }
+.k-kbd { font: .82em var(--mono); padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--muted) }
+.k-bar { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 5px 14px; border-bottom: 1px solid var(--line); flex: none; min-width: 0 } .k-bar > .k-grow { flex: 1; min-width: 0 }
+.k-split { display: flex; height: 100%; min-height: 0; min-width: 0 } .k-split > .k-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden } .k-split > .k-pane[data-main] { flex: 1 }
+.k-split > .k-grip { width: 9px; margin: 0 -4px; z-index: 1; cursor: col-resize; touch-action: none; position: relative; flex: none } .k-split > .k-grip::before { content: ''; position: absolute; inset: 0 4px; background: var(--line) } .k-split > .k-grip:is(:hover,:focus-visible)::before { inset: 0 3px; background: var(--accent-text) }
+@container (max-width: 680px) { .k-split[data-fold] > :is(.k-pane:not([data-main]),.k-grip) { display: none } }
+.k-window { position: fixed; z-index: 5; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; min-width: 220px; min-height: 140px; pointer-events: auto }
+.k-window > header { display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 6px 0 12px; cursor: grab; touch-action: none; user-select: none; flex: none } .k-window > header:active { cursor: grabbing } .k-window > header h2 { flex: 1; font-size: 1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.k-window > .k-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto } .k-window > .k-size { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none } .k-window > .k-size::after { content: ''; position: absolute; right: 4px; bottom: 4px; width: 7px; height: 7px; border: solid var(--line-strong); border-width: 0 1.5px 1.5px 0 }
+.k-shade { position: fixed; inset: 0; z-index: 20; display: grid; justify-items: center; align-items: start; padding: 12vh 16px 16px; background: rgb(0 0 0 / .42); pointer-events: auto } .k-dialog { width: min(100%, var(--w,520px)); max-height: 72vh; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden }
+.k-dialog .k-field { height: 46px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none } .k-option { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 5px 14px; } .k-option:is([aria-selected=true],:hover) { background: var(--hover) } .k-option small { margin-left: auto; color: var(--muted) }
+.k-menu { position: fixed; z-index: 30; min-width: 170px; padding: 4px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow); pointer-events: auto } .k-menu .k-option { padding: 5px 10px; border-radius: var(--r-sm); min-height: 32px }
+.k-empty { display: grid; place-content: center; justify-items: center; gap: 6px; padding: 40px 20px; color: var(--muted); text-align: center; flex: 1 } .k-empty strong { color: var(--ink); font: 600 1.15em var(--display) }
+.k-skeleton { display: grid; gap: 14px; padding: 16px } .k-skeleton i { height: 12px; border-radius: 6px; background: var(--active); animation: k-wait 1.4s ease-in-out infinite } @keyframes k-wait { 50% { opacity: .45 } }
+.k-graph { position: relative; flex: 1; width: 100%; height: 100%; min-height: 240px; overflow: hidden } .k-graph canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab } .k-graph[data-hot] canvas { cursor: pointer }
+@media (prefers-reduced-motion: reduce) { .ui * { animation: none !important; transition: none !important } }
+.k-graph .k-over { position: absolute; inset: 0; display: grid }
+
+.k-md { max-width: 44em; line-height: 1.62; overflow-wrap: anywhere }
+.k-md > * + * { margin-top: .85em } .k-md :is(h1,h2,h3,h4,h5,h6) { font-family: var(--display); font-weight: 650; line-height: 1.25 } .k-md > * + :is(h2,h3,h4) { margin-top: 1.7em }
+.k-md h1 { font-size: 1.9em } .k-md h2 { font-size: 1.4em } .k-md h3 { font-size: 1.15em } .k-md a { text-decoration: none } .k-md a:hover { text-decoration: underline }
+.k-md ul { list-style: disc; padding-left: 1.4em } .k-md ol { list-style: decimal; padding-left: 1.6em } .k-md li::marker { color: var(--faint) } .k-md li + li { margin-top: .25em }
+.k-md blockquote { margin-inline: 0; padding-left: 1em; border-left: 2px solid var(--line-strong); color: var(--muted) } .k-md hr { border: 0; border-top: 1px solid var(--line) }
+.k-md code, .k-md pre { font-family: var(--mono); font-size: .9em; background: var(--raised); border-radius: var(--r-sm) } .k-md code { padding: .1em .3em } .k-md pre { padding: 1em; overflow: auto }
+.k-md img { max-width: 100%; height: auto; border-radius: var(--r-sm) } .k-table { overflow-x: auto } .k-md table { border-collapse: collapse } .k-md :is(td,th) { padding: .4em .8em; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top }

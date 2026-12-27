@@ -1,0 +1,243 @@
+// Turns the model's steps into page actions, whatever is hosting the page.
+import type { PageCommands, Result, Step, Target, Upload } from './page';
+import type { Dialog, Seen } from './input';
+import { riskyClick, riskyPress, riskyQuestion, type ApprovalMode } from './risk';
+
+export type TabInfo = { id: number; title: string; url: string; active: boolean; current: boolean };
+export type Host = {
+  /** Runs a page command in the agent's current tab, waiting for the page to exist. */
+  page<K extends keyof PageCommands>(command: K, arg?: Parameters<PageCommands[K]>[0]): Promise<Awaited<ReturnType<PageCommands[K]>>>;
+  where(): Promise<{ title: string; url: string }>;
+  navigate(url: string): Promise<void>;
+  reload(): Promise<void>;
+  /** One page back or forward. */
+  travel?(by: 'back' | 'forward'): Promise<void>;
+  /** Tabs, downloads and messages that came from the page itself since the last time. */
+  news?(): string[];
+  /** Saves an address with the user's downloads and says under which name. */
+  download?(url: string): Promise<string>;
+  /** Resolves when the current tab has finished navigating. */
+  loaded(): Promise<void>;
+  tabs?: { list(): Promise<TabInfo[]>; open(url: string, background: boolean): Promise<number>; use(id: number, show: boolean): Promise<void>; close(id: number): Promise<void> };
+  /** Real mouse and keyboard input, when the browser offers it. */
+  input?: { ready(): Promise<boolean>; click(x: number, y: number, how?: string): Promise<void>; move(x: number, y: number): Promise<void>; drag(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void>; width(width?: number): Promise<void>; type(text: string): Promise<void>; key(combo: string): Promise<void>;
+    /** Waits for the requests the last input caused. False when some are still open. */
+    idle(): Promise<boolean>;
+    dialog(): Dialog | undefined; answer(accept: boolean, text?: string): Promise<void>; answeredByUser(ms: number, signal: AbortSignal): Promise<string | undefined>;
+    console(): Promise<string[]>; pdf(): Promise<string>;
+    requests(): Seen[]; body(id: number): Promise<{ seen: Seen; text: string }> };
+  /** Runs code inside the page itself, when the browser and the user allow it. */
+  code?: { ready(): Promise<boolean>; /** Takes the user to the browser's switch and waits for it. */ setup(signal: AbortSignal): Promise<boolean>;
+    run(code: string): Promise<{ value?: string; error?: string; logs: string[] }> };
+  screenshot?(how?: { /** Through real input where possible: not limited to a few a second. */ direct: boolean }): Promise<{ data: string; mimeType: string }>;
+};
+export class Declined extends Error { constructor() { super('The user declined this action.'); } }
+
+/** Allowing code for a task does not allow risky clicks, and the other way round. `setup` always asks. */
+export type AskKind = 'action' | 'code' | 'setup';
+export type Gate = { mode: (kind?: AskKind) => ApprovalMode; ask(title: string, detail: string, signal: AbortSignal, kind?: AskKind): Promise<boolean> };
+export type AgentStep = Step & { confirm?: string };
+
+const quote = (text: string) => JSON.stringify(text);
+const codes: Record<string, string> = { ' ': 'Space', space: 'Space' };
+
+export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) => Promise<Upload>, activity?: (text: string) => void) {
+  /** Whether the user has just agreed to the step that the page now asks about once more. */
+  let agreed = false;
+  const asking = () => { const open = host.input?.dialog(); return open && `The page asks (${open.type === 'beforeunload' ? 'before leaving; unsaved changes would be lost' : open.type}): ${JSON.stringify(open.message)}`; };
+  async function allow(risky: boolean, title: string, why: string, signal: AbortSignal) {
+    const mode = gate.mode();
+    if (mode === 'off' || mode === 'risky' && !risky) return;
+    const place = await host.where();
+    if (!await gate.ask(title, [why, place.url].filter(Boolean).join('\n'), signal)) throw new Declined();
+    agreed = true;
+  }
+  let loading = false;
+  const must = <T extends Result<{}>>(value: T) => { if (value?.error) throw new Error(value.error); return value; };
+
+  /** Real pointer input at a place the chat may cover: it lets the pointer pass for that moment. */
+  async function through(work: (real: boolean) => Promise<unknown>) {
+    const real = !!host.input && await host.input.ready();
+    await host.page('veil', { how: 'through' });
+    try { await work(real); } finally { await host.page('veil', { how: '' }).catch(() => {}); }
+  }
+
+  /** Runs one step and returns what was done. Throws when it could not be done. */
+  async function step(item: AgentStep, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted();
+    if (item.dialog !== undefined) return answer(item, signal);
+    const question = asking();
+    if (question) throw new Error(`${question}. The page stands still until it is answered: use the step {"dialog": "accept"} or {"dialog": "dismiss"}.`);
+    agreed = false;
+    // The browser's own shortcut does not reach the browser from here, and differs between systems.
+    if (item.navigate === 'reload' || /^((control|ctrl|meta|cmd|command)\+(shift\+)?r|f5)$/i.test(item.press ?? '')) {
+      await allow(!!item.confirm, 'Reload the page', item.confirm ?? '', signal);
+      await host.reload();
+      await settle();
+      return 'reloaded the page';
+    }
+    const why = item.confirm ?? '';
+    if (item.click !== undefined) {
+      const at = must(await host.page('target', { target: item.click })) as Target;
+      const spot = /^\s*\d+\s*,\s*\d+\s*$/.test(item.click);
+      await allow(!!why || riskyClick(at), `Click ${quote(at.name || at.kind)}`, why, signal);
+      signal.throwIfAborted();
+      // The user stays in their tab, and so does the agent.
+      if (at.newTab && host.tabs && !item.how) {
+        await host.navigate(at.newTab);
+        await settle();
+        return `clicked ${quote(at.name)}, a link for a new tab, and opened it in this tab instead`;
+      }
+      if (spot) await through(async real => real ? host.input!.click(at.x, at.y, item.how) : void await host.page('click', { ref: at.ref, how: item.how }));
+      else if (at.hittable && host.input && await host.input.ready()) {
+        // The approval may have taken a while and attaching can move the layout: aim again.
+        const now = must(await host.page('target', { target: at.ref })) as Target;
+        if (now.hittable) await host.input.click(now.x, now.y, item.how);
+        else must(await host.page('click', { ref: at.ref, how: item.how }));
+      } else must(await host.page('click', { ref: at.ref, how: item.how }));
+      await settle();
+      return `${item.how === 'double' ? 'double-clicked' : item.how === 'right' ? 'right-clicked' : 'clicked'} ${at.name ? `${at.kind} ${quote(at.name)}` : `an unnamed ${at.kind}`}${item.how === 'shift' || item.how === 'control' ? ` holding ${item.how}` : ''}${at.cover ? ` (it was covered by ${quote(at.cover)})` : ''}`;
+    }
+    if (item.hover !== undefined || item.drag !== undefined) {
+      const at = must(await host.page('aim', { target: (item.drag ?? item.hover)! })) as Target;
+      const name = quote(at.name || at.kind);
+      if (item.drag !== undefined) {
+        const to = String(item.to ?? '');
+        const by = /^\s*([+-]\d+)\s*,\s*([+-]\d+)\s*$/.exec(to);
+        const end = by ? { x: at.x + Number(by[1]), y: at.y + Number(by[2]) } : to ? must(await host.page('aim', { target: to })) as Target : undefined;
+        if (!end) throw new Error('drag needs "to": "+120,-40" to move by, a "x,y" point, or a target.');
+        await allow(!!why, `Drag ${name}`, why, signal);
+        await through(async real => real ? host.input!.drag({ x: at.x, y: at.y }, { x: end.x, y: end.y }) : host.page('pointer', { from: at, to: { x: end.x, y: end.y } }));
+        await settle();
+        return `dragged ${name} to ${Math.round(end.x)},${Math.round(end.y)}`;
+      }
+      await through(async real => real ? host.input!.move(at.x, at.y) : host.page('pointer', { from: at }));
+      await host.page('settle', { max: 700 });
+      return `pointed at ${name}`;
+    }
+    if (item.set !== undefined) {
+      const value = item.to ?? '';
+      const at = must(await host.page('target', { target: item.set, fields: true })) as Target;
+      if (at.secret) throw new Error('Passwords, card details and login codes are for the user to enter. Ask them to do it.');
+      await allow(!!why, `Set ${quote(at.name || at.kind)} to ${quote(String(value))}`, why, signal);
+      const typed = at.hittable && !!host.input && await host.input.ready();
+      const result = must(await host.page('set', { ref: at.ref, value, typed }));
+      if (result.type) await host.input!.type(String(value));
+      const held = await host.page('valueOf', { ref: at.ref });
+      const changed = typeof value === 'string' && held !== value.replace(/\s+/g, ' ').trim() && /^(text|search|textarea|email|url|tel|number|searchbox|textbox)$/.test(at.kind);
+      return `set ${quote(at.name || at.kind)}${changed ? ` (the field now holds ${quote(held.slice(0, 200))})` : ''}`;
+    }
+    if (item.press !== undefined) {
+      const focus = await host.page('focus');
+      await allow(!!why || riskyPress(item.press, focus), `Press ${item.press}${focus.name ? ` in ${quote(focus.name)}` : ''}`, why, signal);
+      signal.throwIfAborted();
+      if (host.input && await host.input.ready()) await host.input.key(item.press);
+      else {
+        const parts = item.press.length > 1 ? item.press.split('+') : [item.press];
+        const key = parts.pop()!;
+        const name = key.toLowerCase() === 'space' ? ' ' : key;
+        await host.page('press', { key: name, code: codes[name] ?? (name.length === 1 ? `Key${name.toUpperCase()}` : name), modifiers: parts });
+      }
+      await settle();
+      return `pressed ${item.press}`;
+    }
+    if (item.upload !== undefined) {
+      if (!fileFor) throw new Error('No files can be uploaded here.');
+      const at = must(await host.page('chooser', { target: item.upload })) as { ref: string; name: string };
+      const file = await fileFor(String(item.to ?? ''));
+      await allow(true, `Give this site the file ${quote(file.name)}`, why || `For the field ${quote(at.name || 'file')}`, signal);
+      must(await host.page('attach', { ref: at.ref, files: [file] }));
+      await settle();
+      return `chose the file ${quote(file.name)}${at.name ? ` for ${quote(at.name)}` : ''}`;
+    }
+    if (item.navigate === 'back' || item.navigate === 'forward') {
+      if (!host.travel) throw new Error('Use a link or an address here.');
+      await allow(!!why, `Go ${item.navigate}`, why, signal);
+      await host.travel(item.navigate);
+      await settle();
+      return `went ${item.navigate}`;
+    }
+    if (item.navigate !== undefined) {
+      const url = new URL(item.navigate, (await host.where()).url);
+      if (!/^https?:$/.test(url.protocol)) throw new Error('Only http and https pages can be opened.');
+      await allow(!!why, `Open ${url.href}`, why, signal);
+      await host.navigate(url.href);
+      await settle();
+      return `opened ${url.href}`;
+    }
+    if (item.wait !== undefined) {
+      const gone = item.to === 'gone';
+      must(await host.page('wait', { for: item.wait, gone }));
+      return `waited for ${JSON.stringify(item.wait)}${gone ? ' to go' : ''}`;
+    }
+    if (item.scroll !== undefined) {
+      must(await host.page('scroll', { to: item.scroll, ...(item.to && { inside: String(item.to) }) }));
+      await host.page('settle', { max: 1200 });
+      return `scrolled ${item.scroll}`;
+    }
+    throw new Error('A step needs one of: click, set, press, hover, drag, scroll, wait, upload, dialog, navigate.');
+  }
+
+  /** Answers the page's own dialog. The chat stands still with the page, so what needs the user is left to them right there. */
+  async function answer(item: AgentStep, signal: AbortSignal) {
+    const open = host.input?.dialog();
+    if (!open) throw new Error('No dialog is open.');
+    const accept = !/^(dismiss|cancel|no|close)$/i.test(item.dialog!);
+    let done = accept ? 'accepted' : 'dismissed';
+    const mode = gate.mode();
+    if (accept && mode !== 'off' && !agreed && (mode === 'all' || !!item.confirm || open.type === 'beforeunload' || riskyQuestion(open.message))) {
+      activity?.('Waiting for your answer in the page’s dialog');
+      const reply = await host.input!.answeredByUser(120_000, signal);
+      signal.throwIfAborted();
+      if (!reply) throw new Error('The user has not answered the dialog of the page. Tell them that it is waiting for them.');
+      if (reply === 'dismissed') { await freed(); throw new Declined(); }
+      done = 'accepted by the user';
+    } else await host.input!.answer(accept, open.type === 'prompt' && accept ? String(item.to ?? '') : undefined);
+    await freed();
+    await settle();
+    return `answered ${quote(open.message)}: ${done}`;
+  }
+  // A click at a point leaves the chat open to the pointer when a dialog interrupts it.
+  const freed = () => host.page('veil', { how: '' }).catch(() => {});
+
+  async function settle() {
+    if (asking()) return;
+    try { await calm(); } catch (error) { if (!asking()) throw error; }
+  }
+  async function calm() {
+    await host.loaded();
+    let done = await host.page('settle', {});
+    if (host.input) {
+      const quiet = await host.input.idle();
+      await host.page('settle', { max: 1000 });
+      done &&= quiet;
+    }
+    loading = !done;
+  }
+
+  async function act(steps: AgentStep[], signal: AbortSignal) {
+    const log: string[] = [];
+    let failed = false, declined = false;
+    loading = false;
+    for (const [i, item] of steps.entries()) {
+      try {
+        log.push(`${i + 1}. ${await step(item, signal)}`);
+        if (asking()) { if (i + 1 < steps.length) log.push(`(${steps.length - i - 1} later steps were not run)`); break; }
+      }
+      catch (error) {
+        signal.throwIfAborted();
+        failed = true;
+        declined = error instanceof Declined;
+        log.push(`${i + 1}. FAILED: ${(error as Error).message}`);
+        if (i + 1 < steps.length) log.push(`(${steps.length - i - 1} later steps were not run)`);
+        break;
+      }
+    }
+    const question = asking();
+    if (question) return { text: `${log.join('\n')}\n\n${question}. The page stands still until it is answered: use the step {"dialog": "accept"} or {"dialog": "dismiss"}${host.input!.dialog()!.type === 'prompt' ? ', with the text in "to"' : ''}.`, failed, declined };
+    const changes = await host.page('changes'), news = host.news?.() ?? [];
+    return { text: `${log.join('\n')}\n\n${news.length ? `${news.join('\n')}\n\n` : ''}${changes}${loading ? '\n(The page may still be loading. Use wait or read again before judging the result.)' : ''}`, failed, declined };
+  }
+  return { step, act };
+}
+export type Driver = ReturnType<typeof createDriver>;
