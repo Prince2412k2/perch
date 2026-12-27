@@ -1,0 +1,382 @@
+// One long-lived conversation. It owns Pi's agent, survives restarts, and knows nothing about
+// which browser surface shows it: surfaces receive `View` patches and send `Command`s.
+import { Agent, type AgentMessage } from '@earendil-works/pi-agent-core';
+import type { Message } from '@earendil-works/pi-ai';
+import { compact, lasting, repair, trimOld } from './compact';
+import type { AskKind, Host } from './driver';
+import type { Builder } from './build';
+import type { Workspace } from './files';
+import type { Store } from './kv';
+import { memoryFor } from './learn';
+import { modelFor, providerName, streamWith, type Access, stalled } from './model';
+import type { Picked } from './page';
+import { feelingFor, type Feeling } from './feelings';
+import { designing, instructions, learnRequest, reviewRequest } from './prompt';
+import { resize } from './picture';
+import type { ApprovalMode } from './risk';
+import { isRef } from './page';
+import { makeTools, type Sites, type Trace } from './tools';
+
+export type Line = { id: number; kind: 'user' | 'text' | 'tool' | 'note' | 'error'; text: string; title?: string; state?: 'running' | 'ok' | 'failed'; /** Thumbnails, JPEG in base64. */ images?: string[] };
+export type Attachment = Picked & { id: string; comment: string; url: string };
+/** An image from the user, in base64. */
+export type Picture = { id: string; mimeType: string; data: string; thumb: string };
+/** `x` is the distance to `side`, `y` the one to the bottom. */
+export type Panel = { open: boolean; side?: 'left' | 'right'; x?: number; y?: number; width?: number; height?: number; /** As large as the window allows. */ big?: boolean };
+export type View = {
+  lines: Line[]; status: 'idle' | 'running' | 'paused'; activity: string; partial: string;
+  approval?: { id: number; title: string; detail: string };
+  draft: string; attachments: Attachment[]; images: Picture[]; panel: Panel; mode: ApprovalMode; consent: boolean;
+  account?: { provider: string; model: string };
+  /** Small for a moment, so that the agent sees the page. */
+  aside?: boolean;
+  /** How the last words should make the face look. */
+  feeling?: Feeling;
+};
+export type Command =
+  | { type: 'image'; image: Picture } | { type: 'send'; text: string } | { type: 'stop' } | { type: 'continue' } | { type: 'clear' }
+  | { type: 'decide'; id: number; choice: 'once' | 'task' | 'no' }
+  | { type: 'ui'; patch: Partial<Pick<View, 'draft' | 'panel' | 'mode' | 'consent' | 'attachments' | 'images' | 'aside'>> };
+
+type Prompt = Exclude<Extract<Message, { role: 'user' }>['content'], string>;
+type Saved = Omit<View, 'activity' | 'partial' | 'approval' | 'account' | 'aside' | 'feeling'> & { messages: AgentMessage[]; at: number; resumes: number };
+const interrupted = 'Interrupted: the page or the extension reloaded while this ran. It may or may not have taken effect. ' +
+  'Read the page to see what happened before doing it again.';
+const yes = /^(y|yes|yep|ok|okay|sure|confirm|approve|allow|go ahead|do it|yes please)[.! ]*$/i;
+const no = /^(n|no|nope|cancel|don'?t|decline|no thanks)[.! ]*$/i;
+
+/** What an act call did, in words: the controls' names are only known once it has run. */
+export const outcomeTitle = (output: string) => output.split('\n\n')[0]!.split('\n').filter(row => /^\d+\. /.test(row))
+  .map(row => row.replace(/^\d+\. /, '').replace(/ \(the field now holds.*$/, '').replace(/^FAILED: /, 'could not continue: ')).join(', ').slice(0, 220);
+
+export function createSession(options: {
+  id: string; host: Host; store: Store; sites: Sites; access(): Promise<Access | undefined>;
+  shell?: (pipeline: string, text: string) => Promise<string>; files?: Workspace; build?: Builder;
+  /** Whether the design skills, the components and the review are available. */
+  design?: boolean;
+  /** Milliseconds without progress before a model request is given up. */
+  patience?: number;
+  extra?: string; emit(patch: Partial<View>): void; siteChanged(): void;
+  running?(on: boolean): void; log?(event: 'start' | 'request' | 'tool' | 'approval' | 'learned' | 'end', fields?: Record<string, unknown>): void;
+}) {
+  const { host, store } = options;
+  const memory = memoryFor(store);
+  const key = `session:${options.id}`;
+  let view: View = { lines: [], status: 'idle', activity: '', partial: '', draft: '', attachments: [], images: [], panel: { open: false }, mode: 'risky', consent: false };
+  let messages: AgentMessage[] = [];
+  let agent: Agent | undefined;
+  let resumes = 0, nextLine = 1, nextApproval = 1, hidden = false, halted = false;
+  const allowed = new Set<AskKind>();
+  let settle: ((choice: 'once' | 'task' | 'no') => void) | undefined;
+  let saving: ReturnType<typeof setTimeout> | undefined;
+
+  const persist = () => {
+    clearTimeout(saving);
+    saving = undefined;
+    const { activity, partial, approval, account, aside, feeling, ...rest } = view;
+    return store.set(key, { ...rest, messages, at: Date.now(), resumes } satisfies Saved).catch(() => {});
+  };
+  function update(patch: Partial<View>) {
+    view = { ...view, ...patch };
+    options.emit(patch);
+    if (!Object.keys(patch).every(name => /^(activity|partial|approval|account|aside|feeling)$/.test(name))) saving ??= setTimeout(() => void persist(), 250);
+  }
+  const line = (item: Omit<Line, 'id'>, patch: Partial<View> = {}) => {
+    const id = nextLine++;
+    update({ ...patch, lines: [...view.lines, { ...item, id }].slice(-400) });
+    return id;
+  };
+
+  const gate = {
+    mode: (kind: AskKind = 'action') => view.mode === 'off' || allowed.has(kind) ? 'off' as const : view.mode,
+    async ask(title: string, detail: string, signal: AbortSignal, kind: AskKind = 'action') {
+      const started = Date.now();
+      const choice = await new Promise<'once' | 'task' | 'no'>((resolve, reject) => {
+        settle = resolve;
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        update({ approval: { id: nextApproval++, title, detail }, panel: { ...view.panel, open: true }, ...(view.aside && { aside: false }) });
+      }).finally(() => { settle = undefined; update({ approval: undefined }); });
+      options.log?.('approval', { outcome: choice === 'no' ? 'declined' : 'approved', ms: Date.now() - started });
+      if (choice === 'task') allowed.add(kind);
+      return choice !== 'no';
+    },
+  };
+
+  /** Never waited for: the face may be late, the work not. A newer message makes an older feeling pointless. */
+  async function feel(user: string, answer?: string) {
+    const turn = nextLine, mood = await options.access().then(access => feelingFor(access, user, answer)).catch(() => undefined);
+    if (mood && (answer === undefined || nextLine === turn)) update({ feeling: { at: Date.now(), mood } });
+  }
+
+  function describe(name: string, args: any): string {
+    const short = (value: unknown) => { const string = isRef(String(value)) ? 'a control' : String(value); return string.length > 40 ? `${string.slice(0, 39)}…` : string; };
+    if (name === 'act') return (args?.steps ?? []).map((step: any) => step.click !== undefined ? `click ${short(step.click)}` : step.set !== undefined ? `set ${short(step.set)}`
+      : step.upload !== undefined ? `choose the file ${short(step.to)}` : step.dialog !== undefined ? `${short(step.dialog)} the page’s question` : step.press !== undefined ? `press ${step.press}` : step.hover !== undefined ? `point at ${short(step.hover)}` : step.drag !== undefined ? `drag ${short(step.drag)}` : step.navigate !== undefined ? `open ${short(step.navigate)}` : step.wait !== undefined ? `wait for ${short(step.wait)}` : `scroll ${short(step.scroll)}`).join(', ');
+    if (name === 'read') return args?.find ? `find “${short(args.find)}”` : args?.what === 'text' ? 'read text' : 'read page';
+    if (name === 'console') return 'read the console';
+    if (name === 'save_file') return `save ${args?.what === 'pdf' ? 'the page as PDF' : short(args?.name ?? args?.what)}`;
+    if (name === 'tabs') return `${args?.action} tab${args?.url ? ` ${short(args.url)}` : ''}`;
+    if (name === 'start_design') return `study the page for “${short(args?.name)}”`;
+    if (name === 'run_script' && args?.purpose) return String(args.purpose).slice(0, 120);
+    if (name === 'customize' && args?.action === 'list') return 'look at the saved changes';
+    if (name === 'customize') return `${args?.action} “${short(args?.name ?? 'changes')}”`;
+    if (name === 'shell') return `$ ${String(args?.command ?? '').slice(0, 120)}`;
+    if (name === 'write_file' || name === 'edit_file' || name === 'view_image') {
+      const paths = [...new Set([args?.path, ...[...args?.files ?? [], ...args?.edits ?? []].map((item: any) => item?.path)].filter(Boolean).map(String))];
+      return `${name.split('_')[0]} ${paths.length > 2 ? `${paths.length} files` : paths.join(' and ')}${args?.apply ? ` and apply “${short(args.apply)}”` : ''}`;
+    }
+    if (name === 'clone_site') return 'copy this site';
+    if (name === 'run_code') return String(args?.purpose ?? 'run code').slice(0, 120);
+    if (name === 'network') return args?.action === 'reply' ? 'read a reply from the site' : `look at the site’s requests${args?.find ? ` for ${short(args.find)}` : ''}`;
+    if (name.startsWith('page_')) return `${name.slice(5)}(${Object.values(args ?? {}).map(short).join(', ')})`;
+    if (name === 'review') return `test and review “${short(args?.name)}”`;
+    if (name === 'inspect') return `inspect ${short(args?.target)}`;
+    if (name.startsWith('site_')) return `${name.slice(5).replaceAll('_', ' ')} ${Object.values(args ?? {}).map(short).join(', ')}`;
+    return name.replaceAll('_', ' ');
+  }
+
+  async function run(prompt?: string | Prompt, quiet = false, again = 0): Promise<void> {
+    hidden = quiet;
+    halted = false;
+    const active = await options.access();
+    if (!active) { update({ status: 'idle' }); line({ kind: 'error', text: 'Connect a model account first.' }); return; }
+    update({ status: 'running', activity: quiet ? 'Saving this as a tool…' : 'Thinking…', partial: '' });
+    options.running?.(true);
+    const started = Date.now();
+    if (!quiet) options.log?.('start');
+    const trace: Trace = { steps: [], origin: '', declined: false, learned: false, usedTool: false, reviews: 0, points: '' };
+    // Work that was never tested is not done: the agent is sent back before the user hears "done".
+    let sentBack = 0;
+    const unfinished = () => !!options.design && sentBack < 2 && trace.reviews < 4 && (trace.review === 'due' || trace.review === 'revise');
+    let stuck = false;
+    let outcome = 'ok' as 'ok' | 'failed' | 'stopped';
+    try {
+      const model = await modelFor(active);
+      const stream = streamWith(async () => {
+        const current = await options.access();
+        if (!current) throw new Error('The model provider was disconnected.');
+        return current;
+      }, () => options.log?.('request'), status => update({ activity: status === 429 ? 'The model provider is rate limiting. Retrying…' : 'The model provider has a problem. Retrying…' }), options.patience);
+      const tools = makeTools({
+        host, gate, sites: options.sites, memory, trace, shell: options.shell, files: options.files, build: options.build,
+        vision: () => model.input.includes('image'), design: options.design,
+        asked: () => view.lines.filter(item => item.kind === 'user').slice(-6).map(item => `- ${item.text.slice(0, 1200)}`).join('\n'),
+        guided: () => !!agent?.state.messages.some(message => message.role === 'toolResult' && message.content.some(part => part.type === 'text' && part.text.startsWith(lasting))),
+        ask: async (system, text, images, signal) => {
+          const reply = await (await stream(model, { messages: [{ role: 'system', content: system, timestamp: Date.now() },
+            { role: 'user', content: [{ type: 'text', text }, ...images.map(image => ({ type: 'image', ...image }))], timestamp: Date.now() }] } as any, { signal, ...(model.reasoning && { reasoning: 'medium' as const }) })).result();
+          const said = reply.content.map(part => part.type === 'text' ? part.text : '').join('').trim();
+          if (!said) throw new Error(reply.errorMessage ?? 'no answer');
+          return said;
+        },
+        pictures: () => [...messages, ...view.images.map(({ data, mimeType }) => ({ role: 'user', content: [{ type: 'image', data, mimeType }] }))].flatMap((message: any) => message.role === 'user' && Array.isArray(message.content) ? message.content.filter((part: any) => part.type === 'image') : []).reverse(),
+        aside: on => { if (!!view.aside !== on) update({ aside: on }); },
+        activity: activity => update({ activity }), changed: options.siteChanged,
+      });
+      const loadout = async () => [...tools.base, ...await tools.siteTools()];
+      const limit = Math.min(model.contextWindow * 0.6, 150000);
+      const failures = new Map<string, number>();
+      /** Set once the task turns out to be design work, which deserves more thought. */
+      let careful = false;
+      const current = agent = new Agent({
+        initialState: {
+          model, thinkingLevel: model.reasoning ? 'medium' : 'off', tools: await loadout(),
+          systemPrompt: instructions + (options.design ? `\n\n${designing}` : '') + (options.extra ? `\n\nAbout this site, from its owner:\n${options.extra}` : ''),
+          messages: repair(messages, interrupted),
+        },
+        streamFn: stream, toolExecution: 'sequential', sessionId: options.id,
+        identity: { attribution: null, client: 'any-bot' } as any,
+        transformContext: async list => trimOld(list),
+        // The set of learned tools follows the site the agent is on.
+        prepareNextTurnWithContext: async ({ context }) => ({ context: { ...context, tools: await loadout() }, ...(careful && model.reasoning && { thinkingLevel: 'high' as const }) }),
+        prepareRequest: async ({ context }, signal) => {
+          const shorter = await compact(context.messages, limit, async transcript => {
+            update({ activity: 'Condensing the conversation…' });
+            const reply = await (await stream(model, { messages: [
+              { role: 'system', content: 'Summarize this agent conversation so the agent can continue without the original. Keep the user’s goals, preferences and exact constraints, decisions, facts found (names, numbers, URLs), what was done and verified, what failed, and what remains. Be concise.', timestamp: Date.now() },
+              { role: 'user', content: transcript, timestamp: Date.now() },
+            ] } as any, { signal })).result();
+            const summary = reply.content.map(part => part.type === 'text' ? part.text : '').join('').trim();
+            if (!summary) throw new Error(reply.errorMessage ?? 'Could not condense the conversation.');
+            return summary;
+          }).catch(error => { if (signal?.aborted) throw error; return undefined; });
+          if (!shorter) return;
+          current.state.messages = shorter;
+          return { context: { ...context, messages: [...shorter] } };
+        },
+        afterToolCall: async ({ toolCall, result, isError }) => {
+          const call = `${toolCall.name}${JSON.stringify(toolCall.arguments)}`;
+          const count = isError ? (failures.get(call) ?? 0) + 1 : 0;
+          failures.set(call, count);
+          if (count < 3) return;
+          return { content: [...result.content, { type: 'text', text: `This exact call has failed ${count} times. Change the approach, or tell the user what is blocking you.` }] };
+        },
+      });
+
+      const calls = new Map<string, { line: number; at: number; title: string }>();
+      let streamed = 0;
+      current.subscribe(async event => {
+        if (event.type === 'message_update' && !hidden && Date.now() - streamed > 60) {
+          streamed = Date.now();
+          const partial = event.message.role === 'assistant' ? event.message.content.map(part => part.type === 'text' ? part.text : '').join('') : '';
+          if (partial !== view.partial) update({ partial });
+        }
+        if (event.type === 'message_end') {
+          messages = current.state.messages.filter(message => message.role !== 'system');
+          resumes = 0;
+          if (event.message.role === 'assistant') {
+            const said = event.message.content.map(part => part.type === 'text' ? part.text : '').join('').trim();
+            const early = event.message.stopReason === 'stop' && !event.message.content.some(part => part.type === 'toolCall') && unfinished();
+            // Both at once: what was being written becomes the message, without a moment in which neither is there.
+            if (said && !hidden && !early) line({ kind: 'text', text: said }, { partial: '' });
+            else if (view.partial) update({ partial: '' });
+            if (event.message.stopReason === 'error') {
+              outcome = 'failed';
+              stuck = !!event.message.errorMessage?.includes(stalled);
+              if (!hidden && !(stuck && again < 2)) line({ kind: 'error', text: event.message.errorMessage ?? 'The model provider failed.' });
+            }
+            if (event.message.stopReason === 'aborted') outcome = 'stopped';
+          }
+          await persist();
+        }
+        if (event.type === 'tool_execution_start') {
+          const title = describe(event.toolName, event.args);
+          if (event.toolName === 'start_design' || /\/skills\/ui-|brief\.md/.test(JSON.stringify(event.args ?? ''))) careful = true;
+          calls.set(event.toolCallId, { title, at: Date.now(), line: line({ kind: 'tool', title, state: 'running', text: String(event.args?.code ?? event.args?.content ?? event.args?.js ?? event.args?.files?.map?.((file: any) => `${file?.path}\n${file?.content}`).join('\n\n') ?? '') }) });
+          update({ activity: title });
+        }
+        if (event.type === 'tool_execution_end') {
+          const call = calls.get(event.toolCallId);
+          const output = (event.result?.content ?? []).map((part: any) => part.type === 'text' ? part.text : '(image)').join('\n').slice(0, 5000);
+          const title = event.toolName === 'act' ? outcomeTitle(output) : event.toolName === 'review' && !event.isError ? `${call?.title}: ${output.startsWith('PASSED') ? 'passed' : 'needs work'}` : '';
+          const pictures = (event.result?.content ?? []).filter((part: any) => part.type === 'image').slice(0, 6);
+          const images = pictures.length ? await Promise.all(pictures.map(async (part: any) => (await resize(part, 320, 0.7)).data)) : undefined;
+          update({ activity: 'Thinking…', lines: view.lines.map(item => item.id === call?.line
+            ? { ...item, ...(title && { title }), ...(images && { images }), state: event.isError ? 'failed' : 'ok', text: [item.text, output].filter(Boolean).join('\n\n') } : item) });
+          options.log?.('tool', { tool: event.toolName.startsWith('site_') ? 'site_tool' : event.toolName.startsWith('page_') ? 'page_tool' : event.toolName, outcome: event.isError ? 'failed' : 'ok', ms: Date.now() - (call?.at ?? Date.now()) });
+        }
+      });
+
+      if (halted) { outcome = 'stopped'; if (prompt !== undefined) messages = [...messages, { role: 'user', content: prompt, timestamp: Date.now() }]; }
+      else if (prompt !== undefined) await current.prompt({ role: 'user', content: prompt, timestamp: Date.now() });
+      else {
+        const last = current.state.messages.at(-1);
+        if (last?.role === 'user' || last?.role === 'toolResult') await current.continue();
+      }
+      while (!halted && !quiet && outcome === 'ok' && unfinished()) {
+        sentBack++;
+        await current.prompt({ role: 'user', content: reviewRequest(trace.reviewing ?? '', trace.review === 'revise'), timestamp: Date.now() });
+      }
+      if (!halted) messages = current.state.messages.filter(message => message.role !== 'system');
+      if (outcome === 'ok' && current.hasQueuedMessages()) messages = [...messages, ...current.peekQueuedMessages()];
+      if (trace.learned) { line({ kind: 'note', text: 'Learned a tool for this site.' }); options.log?.('learned'); }
+    } catch (error) {
+      outcome = 'failed';
+      line({ kind: 'error', text: (error as Error)?.message || 'Something went wrong.' });
+    }
+    agent = undefined;
+    // A stalled reply never ran anything, so asking again is safe.
+    if (stuck && again < 2 && !halted) {
+      line({ kind: 'note', text: 'The model stopped responding. Trying again.' });
+      return run(undefined, quiet, again + 1);
+    }
+    const goal = !quiet && prompt !== undefined ? view.lines.findLast(item => item.kind === 'user')?.text : undefined;
+    let earlier: { goal: string } | undefined;
+    if (goal && outcome === 'ok' && !trace.declined && !trace.usedTool && !trace.learned && trace.steps.length >= 2 && trace.origin) {
+      earlier = await memory.remember(trace.origin, goal, trace.steps.join(' > ')).catch(() => undefined);
+    }
+    if (earlier) return run(learnRequest(earlier.goal), true);
+    allowed.clear();
+    if (outcome === 'stopped') line({ kind: 'note', text: 'Stopped.' });
+    update({ status: outcome === 'failed' && !hidden ? 'paused' : 'idle', activity: '', partial: '', ...(view.aside && { aside: false }) });
+    const words = view.lines.at(-1), asked = view.lines.findLast(item => item.kind === 'user');
+    if (!hidden && outcome === 'ok' && words?.kind === 'text' && asked) void feel(asked.text, words.text);
+    options.log?.('end', { outcome, ms: Date.now() - started });
+    options.running?.(false);
+    await persist();
+  }
+
+  async function compose(text: string, attachments: Attachment[], images: Picture[]): Promise<Prompt> {
+    const place = await host.where().catch(() => undefined);
+    const picked = attachments.map(item => [`<selected_element url="${item.url}">`, `selector: ${item.selector}`, ...(item.similar ? [`${item.similar.count} elements like it: ${item.similar.selector}`] : []), `element: ${item.label} ${JSON.stringify(item.text)}`,
+      `html: ${item.html}`, `styles: ${Object.entries(item.styles).map(([name, value]) => `${name}: ${value}`).join('; ')}`,
+      ...(item.comment ? [`user's comment on it: ${item.comment}`] : []), '</selected_element>'].join('\n'));
+    const words = [...(place ? [`[Current tab: ${place.title} | ${place.url}]`] : []), ...picked,
+      text || (attachments.length ? 'Do what my comments on the selected elements ask.' : 'See the attached image.')].join('\n');
+    return [{ type: 'text', text: words }, ...images.map(({ data, mimeType }) => ({ type: 'image' as const, data, mimeType }))];
+  }
+
+  async function send(text: string) {
+    const { attachments, images } = view;
+    if (!text.trim() && !attachments.length && !images.length) return;
+    if (view.approval && settle) {
+      if (!images.length && (yes.test(text) || no.test(text))) { update({ draft: '' }); return settle(yes.test(text) ? 'once' : 'no'); }
+      settle('no');
+    }
+    // Taken at once, so that a second message sent right after does not carry them again.
+    update({ draft: '', attachments: [], images: [] });
+    const prompt = await compose(text.trim(), attachments, images);
+    const notes = attachments.map(item => `▸ ${item.label} “${item.text.slice(0, 40)}”${item.comment ? `: ${item.comment}` : ''}`);
+    line({ kind: 'user', text: [...notes, text.trim()].filter(Boolean).join('\n'), ...(images.length && { images: images.map(image => image.thumb) }) });
+    if (text.trim()) void feel(text.trim());
+    if (view.status === 'running') {
+      // Pi delivers this after the current tool call: the user can steer without stopping.
+      const steer = { role: 'user' as const, content: prompt, timestamp: Date.now() };
+      hidden = false;
+      if (agent) agent.steer(steer); else messages = [...messages, steer];
+      return;
+    }
+    update({ status: 'running', activity: 'Thinking…' });
+    await run(prompt);
+    // A message that arrived too late to steer still deserves an answer.
+    if (view.status === 'idle' && messages.at(-1)?.role === 'user') await run();
+  }
+
+  return {
+    view: () => view,
+    memory,
+    async restore() {
+      const saved = await store.get<Saved>(key).catch(() => undefined);
+      if (!saved) return;
+      const { messages: old, at, resumes: tried, ...rest } = saved;
+      messages = old;
+      resumes = tried;
+      nextLine = Math.max(0, ...rest.lines.map(item => item.id)) + 1;
+      const wasRunning = rest.status === 'running';
+      view = { ...view, ...rest, status: wasRunning ? 'paused' : rest.status,
+        lines: rest.lines.map(item => item.state === 'running' ? { ...item, state: 'failed', text: `${item.text}\n\nInterrupted by a reload.`.trim() } : item) };
+      options.emit(view);
+      // Carry on by itself after a reload, but not hours later and not in a crash loop.
+      if (wasRunning && Date.now() - at < 5 * 60_000 && resumes < 3) { resumes++; await persist(); void run(); }
+    },
+    async command(command: Command) {
+      switch (command.type) {
+        case 'send': return send(command.text);
+        case 'image': {
+          if (view.images.length >= 8) return;
+          update({ images: [...view.images, command.image] });
+          const access = await options.access();
+          const model = access && await modelFor(access);
+          if (!model || model.input.includes('image')) return;
+          update({ images: view.images.filter(item => item.id !== command.image.id) });
+          line({ kind: 'error', text: `${model.name} cannot see images. Choose another model below the message box.` });
+          return;
+        }
+        case 'stop': halted = !agent?.state.isStreaming; return agent?.abort();
+        case 'continue': if (view.status === 'paused') return run(); return;
+        case 'decide': if (command.id === view.approval?.id) settle?.(command.choice); return;
+        case 'clear':
+          agent?.abort();
+          await agent?.waitForIdle();
+          messages = [];
+          return update({ lines: [], attachments: [], images: [], status: 'idle', activity: '', partial: '' });
+        case 'ui': return update(command.patch);
+      }
+    },
+    account(access: Access | undefined) {
+      update({ account: access && { provider: access.baseUrl ? '' : providerName[access.provider], model: access.model } });
+    },
+  };
+}
+export type Session = ReturnType<typeof createSession>;
+export type { Message };
