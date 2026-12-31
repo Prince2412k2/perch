@@ -6,7 +6,7 @@ import type { Change, StoredBuild } from './site';
 export type Version = { id: string; parent?: string; at: number; label: string; changes: Change[] };
 export type History = { head?: string; versions: Version[] };
 /** One row of the graph, newest first. `lines` are the strokes crossing this row. */
-export type Row = { id: string; at: number; label: string; current: boolean; lane: number; lines: { from: number; to: number; part: 'below' | 'through' | 'above' }[] };
+export type Row = { id: string; parent?: string; at: number; label: string; current: boolean; lane: number; lines: { from: number; to: number; part: 'below' | 'through' | 'above' }[] };
 
 const keep = 40;
 const historyKey = (origin: string) => `history:${origin}`;
@@ -51,7 +51,7 @@ export function graph(history: History): Row[] {
     if (parent) continued.add(parent);
     lanes.set(version.id, lane);
   }
-  const rows: Row[] = [...history.versions].reverse().map(version => ({ id: version.id, at: version.at, label: version.label, current: version.id === history.head, lane: lanes.get(version.id)!, lines: [] }));
+  const rows: Row[] = [...history.versions].reverse().map(version => ({ id: version.id, ...(version.parent && { parent: version.parent }), at: version.at, label: version.label, current: version.id === history.head, lane: lanes.get(version.id)!, lines: [] }));
   const index = new Map(rows.map((row, i) => [row.id, i]));
   for (const version of history.versions) {
     const from = index.get(version.id)!, to = version.parent ? index.get(version.parent) : undefined;

@@ -1,6 +1,6 @@
 // Runs the independent groups of browser tests side by side, each in its own browser.
 import { spawn } from 'node:child_process';
-const jobs = [...['a', 'b', 'c'].map(group => ['e2e/run.mjs', { GROUP: group }]), ['e2e/pages.mjs', {}], ['e2e/browse.mjs', {}]];
+const jobs = [...['a', 'b', 'c'].map(group => ['e2e/run.mjs', { GROUP: group }]), ['e2e/pages.mjs', {}], ['e2e/browse.mjs', {}], ['e2e/safety.mjs', {}], ['e2e/look.mjs', {}]];
 const codes = await Promise.all(jobs.map(([file, env]) => new Promise(done => {
   let out = '';
   const child = spawn(process.execPath, [file], { env: { ...process.env, ...env } });

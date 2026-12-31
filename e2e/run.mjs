@@ -94,7 +94,12 @@ await test('a script does many steps in one call and stops for approval', async 
   assert.deepEqual(deleted, ['1,3,4']);
 });
 
-await test('doing the same job again turns it into a tool', async () => {
+await test('the same steps for the third time turn into a tool', async () => {
+  resetMails(); await page.reload();
+  // The second time: nothing yet.
+  play({ tool: 'run_script', args: { code: `const r=(await browser.query('Ann')).find(x=>x.kind==='checkbox'); await browser.set(r.ref,'on'); await browser.click('Delete'); return 1;` } }, { text: 'Deleted Ann.' });
+  await say(page, 'clean up what Ann wrote'); await press(page, 'Allow'); await has(page, 'Deleted Ann.'); await idle(page);
+  assert.ok(!(await text(page)).includes('Learned a tool'));
   resetMails(); await page.reload();
   play(({ request, role }) => { assert.equal(role, 'user'); return { tool: 'run_script', args: { code: `const r=(await browser.query('Bob')).find(x=>x.kind==='checkbox'); await browser.set(r.ref,'on'); await browser.click('Delete'); return 1;` } }; },
     { text: 'Deleted Bob.' },
@@ -300,7 +305,7 @@ await test('several things can be selected at once, and the selection widened', 
 });
 
 await test('a drawing on the page goes along as a picture without the chat in it', async () => {
-  await fresh(); await page.bringToFront(); await press(page, 'More options'); await press(page, 'Draw on the page');
+  await fresh(); await page.bringToFront(); await press(page, 'Draw on the page');
   await until('canvas', () => ui(page, root => !!root.querySelector('canvas.cover')));
   await page.mouse.move(100, 200); await page.mouse.down(); await page.mouse.move(400, 200, { steps: 8 }); await page.mouse.up();
   await press(page, 'Done'); await until('picture', () => ui(page, root => root.querySelector('.tray .file canvas')?.width > 0));
@@ -325,22 +330,22 @@ await test('the model is chosen in the message box and used from the next messag
   await ui(page, root => { const field = root.querySelector('.models input'); field.value = 'other'; field.dispatchEvent(new Event('input', { bubbles: true })); });
   await until('one match', () => ui(page, root => root.querySelectorAll('.models [role=option]').length === 1));
   await ui(page, root => root.querySelector('.models [role=option]').click());
-  await until('label', () => ui(page, root => root.querySelector('.model').textContent === 'Other One'));
+  await until('label', () => ui(page, root => root.querySelector('.model').textContent === 'Other One' || root.querySelector('.model').title.includes('Other One')));
   play({ text: 'New model.' }); await say(page, 'and now?'); await has(page, 'New model.'); await idle(page);
   assert.equal(requests.at(-1).model, 'test/other');
   await ui(page, root => root.querySelector('.model').click()); await until('list', () => ui(page, root => root.querySelectorAll('.models [role=option]').length > 1));
   await ui(page, root => [...root.querySelectorAll('.models [role=option]')].find(item => item.title === 'test/model').click());
-  await until('back', () => ui(page, root => root.querySelector('.model').title === 'test/model'));
+  await until('back', () => ui(page, root => root.querySelector('.model').textContent === 'Test'));
 });
 
 await test('an answer arrives as short messages, with the steps folded into one line', async () => {
   await page.goto('http://shop.test/'); await fresh();
   play(act({ set: 'Search products', to: 'milk' }, { press: 'Enter' }), { tool: 'read', args: {} }, { text: 'Oat milk is the cheapest, at 3.20.\n\nShall I add it?' });
   await say(page, 'which milk is cheapest?'); await has(page, 'Shall I add it?', 20000); await idle(page);
-  const seen = await ui(page, root => ({ said: [...root.querySelectorAll('.them.text')].map(item => item.textContent), loud: root.querySelector('.them.loud')?.textContent,
+  const seen = await ui(page, root => ({ said: [...root.querySelectorAll('.them.text')].map(item => item.textContent), 
     steps: [...root.querySelectorAll('.steps')].map(item => [item.open, item.querySelector('summary').textContent, item.querySelectorAll('.step').length]), field: root.querySelector('form textarea').clientHeight }));
-  assert.deepEqual(seen.said, ['Oat milk is the cheapest, at 3.20.', 'Shall I add it?']); assert.equal(seen.loud, 'Shall I add it?');
-  assert.deepEqual(seen.steps, [[false, '2 steps', 2]]);
+  assert.deepEqual(seen.said, ['Oat milk is the cheapest, at 3.20.', 'Shall I add it?']);
+  assert.deepEqual(seen.steps, [[false, '2 steps · read page', 2]]);
   assert.ok(seen.field < 60, `the empty message box is ${seen.field} px high after a page load`);
 });
 
@@ -351,7 +356,7 @@ await test('the chat opens and closes as one body, can turn back halfway, and it
   const calm = (label = 'Make it bigger') => until(`rest with "${label}"`, () => ui(page, (root, name) => root.querySelector('.shell.open.settled') && [...root.querySelectorAll('button')].some(item => item.title === name), label));
   await calm(); const normal = await at();
   await press(page, 'Make it bigger'); await calm('Make it smaller'); const big = await at();
-  assert.ok(big.w > normal.w * 1.5 && big.font > normal.font * 1.08, JSON.stringify({ normal, big }));
+  assert.ok(big.w > normal.w * 1.5, JSON.stringify({ normal, big }));
   await press(page, 'Make it smaller'); await calm(); assert.deepEqual(await at(), normal);
   // Turned back before it has arrived, it returns from where it is.
   const turned = await ui(page, async root => {
@@ -373,7 +378,7 @@ await test('nothing lies over the buttons of the chat, and its empty top still m
   await calm(); assert.deepEqual(await covered(), []);
   await press(page, 'More options'); await page.waitForTimeout(500); assert.deepEqual(await covered(), []); await press(page, 'Fewer options');
   // With the mouse itself, not through code.
-  await page.mouse.click(...await middle('This site')); await has(page, 'Changes to this site'); await page.mouse.click(...await middle('Back to chat'));
+  await page.mouse.click(...await middle('This site')); await has(page, 'Show my changes'); await page.mouse.click(...await middle('Back to chat'));
   await page.mouse.click(...await middle('Make it bigger')); await until('large', () => ui(page, root => root.querySelector('.shell.big.settled') && [...root.querySelectorAll('button')].some(item => item.title === 'Make it smaller')));
   assert.deepEqual(await covered(), []); await page.mouse.click(...await middle('Make it smaller')); await until('small', () => ui(page, root => !!root.querySelector('.shell.settled:not(.big)')));
   const left = () => ui(page, root => root.querySelector('.shell').getBoundingClientRect().left), from = await left(), [x, y] = await middle('This site');
@@ -414,7 +419,7 @@ await test('the site is copied to local files and searched natively', async () =
     ({ last }) => { assert.match(last, /is a copy/); return { text: 'Studied.' }; });
   await say(page, 'study this site');
   await has(page, 'Studied.', 20000);
-  await press(page, 'This site'); await has(page, 'Local copy'); await press(page, 'Back to chat');
+  assert.ok(await ui(page, root => ![...root.querySelectorAll('button')].some(item => item.title === 'This site')), 'a menu without a change'); await press(page, 'More options'); await page.waitForTimeout(500); await press(page, 'Kept from this site'); await has(page, 'Copy of the site’s code'); await press(page, 'Back to chat');
 });
 
 const board = { path: '/mods/shop-board/main.js', content: `mod.patch(window, 'fetch', original => async (...args) => { const reply = await original(...args); const list = await reply.json(); return new Response(JSON.stringify(list.filter(item => item.price > 2))); });
@@ -473,7 +478,7 @@ await test('one button shows the original site and brings all changes back', asy
   if (shots) await page.screenshot({ path: `${shots}/original.png` });
   await page.reload(); await page.waitForSelector('.item');
   assert.equal(await page.locator('.item').count(), 3); assert.equal(await look(), 'block,false,false');
-  await press(page, 'This site'); await has(page, 'You are seeing the original site.');
+  await press(page, 'This site'); await until('off', () => ui(page, root => root.querySelector('.site [role=switch]').checked === false));
   await ui(page, root => root.querySelector('.site input[role=switch]').click());
   await until('changed again', async () => await look() === 'grid,true,true');
   if (shots) await page.screenshot({ path: `${shots}/switch.png` });

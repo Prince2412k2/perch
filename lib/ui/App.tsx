@@ -2,10 +2,10 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { brand } from '../brand';
 import type { SiteTool } from '../learn';
-import { modelLabel, type ModelChoice } from '../labels';
+import { modelLabel, shortModel, type ModelChoice } from '../labels';
 import type { Row } from '../history';
 import type { Run } from '../learn';
-import { Versions } from './Versions';
+import { Timeline } from './Timeline';
 import type { Command, Line, Panel, View } from '../session';
 import { paused, type Change } from '../site';
 import type { FileStats } from '../files';
@@ -13,7 +13,8 @@ import { clamp, Icon, IconButton, type IconName } from './art';
 import { beats } from './beats';
 import { createFace, type Mood } from './face';
 import { ball, createBody, createThrow, least, usual, type Body, type Kind } from './motion';
-import { imagesIn, shrink, Thumb } from './pictures';
+import { filesIn, readFile, Thumb } from './pictures';
+import { Sky } from './sky';
 import { Status, Steps, Talk, turns } from './talk';
 
 export type Site = { origin: string; changes: Change[]; tools: SiteTool[]; files?: FileStats; versions?: Row[]; learned?: Run[] };
@@ -44,31 +45,31 @@ function Entry({ line }: { line: Line }) {
     {line.text && <article class="row me user"><div class="pill">{line.text}</div></article>}</>;
 }
 
-function SiteSheet({ site, send, close }: { site?: Site; send: Props['send']; close(): void }) {
-  const off = paused(site?.changes ?? []);
+/** Whether something was ever changed on this site: only then is there a menu for it. */
+const changed = (site?: Site) => !!site?.changes.length;
+/** What it keeps about a site without having changed it. */
+const kept = (site?: Site) => !!site?.learned?.length || !!site?.tools.length || !!site?.files?.count;
+
+/** Only what there is. A part with nothing in it is not mentioned. */
+function SiteSheet({ site, send, close }: { site: Site; send: Props['send']; close(): void }) {
+  const off = paused(site.changes), learned = site.learned ?? [];
   return <div class="sheet site" role="region" aria-label="This site">
-    <IconButton name="close" label="Back to chat" onClick={close}/>
-    <h3>Changes to this site</h3>
-    {!!site?.changes.length && <div class="item"><label><input type="checkbox" role="switch" checked={!off} onChange={() => send({ type: 'toggle-all', id: '' })}/><span><strong>Show my changes</strong>
-      <small>{off ? 'You are seeing the original site.' : 'Turn off to see the original site.'}</small></span></label></div>}
-    {!site?.changes.length && <p>None yet. Select something on the page, or ask for a different look.</p>}
-    {site?.changes.map(change => <div class="item" key={change.id}>
-      <label><input type="checkbox" disabled={off} checked={change.on} onChange={() => send({ type: 'toggle-change', id: change.id })}/><span>{change.name}{(change.js || change.build || !!change.functions?.length) && <small>Runs code{change.build?.libraries.length ? ` with ${change.build.libraries.map(item => item.name).join(', ')}` : ''}{change.functions?.length ? `, adds ${change.functions.map(item => item.name).join(', ')}` : ''}</small>}</span></label>
-      <button type="button" onClick={() => send({ type: 'remove-change', id: change.id })}>Delete</button></div>)}
-    <h3>History</h3>
-    <Versions rows={site?.versions ?? []} restore={id => send({ type: 'restore', id })}/>
-    <h3>What it learned here</h3>
-    {!site?.learned?.length && <p>Nothing yet. What works on this site is noted after each task.</p>}
-    {!!site?.learned?.length && <details><summary>{site.learned.length} past {site.learned.length === 1 ? 'task' : 'tasks'}</summary>
-      {site.learned.map(run => <div class="item" key={run.at}><div><strong>{run.goal}</strong><small>{run.shape}</small></div>
-        <button type="button" onClick={() => send({ type: 'forget-learned', id: String(run.at) })}>Delete</button></div>)}
-      <div class="item"><div>Forget all of it</div><button type="button" onClick={() => send({ type: 'forget-learned', id: '' })}>Delete all</button></div></details>}
-    <h3>Tools learned here</h3>
-    {!site?.tools.length && <p>None yet. When you ask for the same kind of task twice, it becomes a tool.</p>}
-    {site?.tools.map(tool => <div class="item" key={tool.name}><div><strong>{tool.name.replaceAll('_', ' ')}</strong><small>{tool.description}</small></div>
-      <button type="button" onClick={() => send({ type: 'forget-tool', id: tool.name })}>Delete</button></div>)}
-    {!!site?.files?.count && <><h3>Local copy</h3><div class="item"><div>{site.files.count} files, {(site.files.bytes / 1048576).toFixed(1)} MB<small>Kept in this browser to study the site and reuse libraries.</small></div>
-      <button type="button" onClick={() => send({ type: 'clear-files', id: '' })}>Delete</button></div></>}
+    <header><IconButton name="back" label="Back to chat" onClick={close}/><strong>{changed(site) ? 'This site' : 'Kept from this site'}</strong></header>
+    <div class="parts">
+      {!!site.changes.length && <section><h3>Changes</h3>
+        <div class="item"><label><input type="checkbox" role="switch" checked={!off} onChange={() => send({ type: 'toggle-all', id: '' })}/><span><strong>Show my changes</strong></span></label></div>
+        {site.changes.map(change => <div class="item" key={change.id}>
+          <label><input type="checkbox" disabled={off} checked={change.on} onChange={() => send({ type: 'toggle-change', id: change.id })}/><span>{change.name}{(change.js || change.build || !!change.functions?.length) && <small>Runs code{change.build?.libraries.length ? ` with ${change.build.libraries.map(item => item.name).join(', ')}` : ''}{change.functions?.length ? `, adds ${change.functions.map(item => item.name).join(', ')}` : ''}</small>}</span></label>
+          <button type="button" onClick={() => send({ type: 'remove-change', id: change.id })}>Delete</button></div>)}</section>}
+      {!!learned.length && <section><h3>Learned here</h3><details><summary>{learned.length} past {learned.length === 1 ? 'task' : 'tasks'}</summary>
+        {learned.map(run => <div class="item" key={run.at}><div><span>{run.goal}</span><small class="brief" title={run.shape}>{run.shape}</small></div>
+          <button type="button" onClick={() => send({ type: 'forget-learned', id: String(run.at) })}>Delete</button></div>)}
+        {learned.length > 1 && <div class="item"><div>All of them</div><button type="button" onClick={() => send({ type: 'forget-learned', id: '' })}>Delete all</button></div>}</details></section>}
+      {!!site.tools.length && <section><h3>Tools</h3>{site.tools.map(tool => <div class="item" key={tool.name}><div><span>{tool.name.replaceAll('_', ' ')}</span><small class="brief" title={tool.description}>{tool.description}</small></div>
+        <button type="button" onClick={() => send({ type: 'forget-tool', id: tool.name })}>Delete</button></div>)}</section>}
+      {!!site.files?.count && <section><h3>Copy of the site’s code</h3><div class="item"><div>{site.files.count} {site.files.count === 1 ? 'file' : 'files'}, {(site.files.bytes / 1048576).toFixed(1)} MB</div>
+        <button type="button" onClick={() => send({ type: 'clear-files', id: '' })}>Delete</button></div></section>}
+    </div>
   </div>;
 }
 
@@ -120,8 +121,9 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   const [peek, setPeek] = useState('');
   const [mood, setMood] = useState<Mood>('idle');
   const [problem, warn] = useState('');
+  useEffect(() => { if (!problem) return; const timer = setTimeout(() => warn(''), 7000); return () => clearTimeout(timer); }, [problem]);
   const face = useMemo(() => createFace(setMood), []);
-  const field = useRef<HTMLTextAreaElement>(null), feed = useRef<HTMLDivElement>(null), rows = useRef<HTMLDivElement>(null), files = useRef<HTMLInputElement>(null), dock = useRef<HTMLDivElement>(null), shell = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null), feed = useRef<HTMLDivElement>(null), rows = useRef<HTMLDivElement>(null), dock = useRef<HTMLDivElement>(null), shell = useRef<HTMLDivElement>(null), grip = useRef<HTMLDivElement>(null);
   const body = useRef<Body | undefined>(undefined), hand = useRef<{ vx: number; vy: number } | undefined>(undefined);
   const stick = useRef(true), dragged = useRef(false), openedHere = useRef(false);
   const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), calm = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -140,6 +142,10 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   const known = seen.current.known;
   const said = () => face.nudge(55, 1);
   useEffect(() => { if (open) { show(true); return; } const timer = setTimeout(() => show(false), 800); return () => clearTimeout(timer); }, [open]);
+
+  // The last thing in it was deleted, or the panel moved on to a site without any.
+  const empty = !changed(site) && !kept(site);
+  useEffect(() => { if (empty) setSheet(false); }, [empty]);
 
   // ---- Mood: the face shows what is going on.
   const state = useRef<Mood | undefined>(undefined);
@@ -249,19 +255,36 @@ export function App({ view, site, surface, name = brand, models, send, start, co
     face.look(((line.length * 8) % wide) / wide * 1.8 - 0.9, 0.85, 3);
     feel('listen', 2600);
   }
-  function add(images: File[]) {
-    if (!images.length) return;
-    warn('');
+  const gate = !view.account ? { title: 'Connect a model', text: `${name} runs in your browser and uses your own model account.`, yes: 'Connect', run: connect }
+    : !view.consent ? { title: `Let ${name} use your pages?`, text: `When you ask for something, it reads and operates the page you are on, and other sites the task needs. What it reads goes to ${view.account.provider || 'the model'}. Nothing is sent until you ask.`, yes: 'Allow', run: () => { patch({ consent: true }); feel('happy', 2000); } } : undefined;
+  /** Whether the user holds something over the chat. */
+  const [held, hold] = useState(false);
+  const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  function add(found: File[]) {
+    if (!found.length || gate) return;
+    warn(found.length > 8 ? 'Eight files at a time.' : '');
     // One after the other: they keep their order, and sending waits for them.
-    for (const file of images) adding.current = adding.current.then(async () => { send({ type: 'image', image: await shrink(file) }); if (!state.current) feel('wink', 900); }).catch(() => { warn('This image could not be read.'); feel('oops', 2600); });
+    for (const one of found.slice(0, 8)) adding.current = adding.current.then(async () => {
+      const taken = await readFile(one);
+      if ('problem' in taken) { warn(taken.problem); feel('oops', 2600); return; }
+      send('image' in taken ? { type: 'image', image: taken.image } : { type: 'file', file: taken.file });
+      if (!state.current) feel('wink', 900);
+    }).catch(() => { warn('That could not be read.'); feel('oops', 2600); });
     adding.current = adding.current.then(() => field.current?.focus());
   }
   function take(event: Event, data: DataTransfer | null) {
-    const images = imagesIn(data);
-    if (images.length) event.preventDefault();
-    add(images);
+    const found = filesIn(data);
+    if (found.length) event.preventDefault();
+    add(found);
   }
-  const filled = !!draft.trim() || !!view.attachments.length || !!view.images.length;
+  const over = (event: DragEvent) => {
+    if (mode || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault(); event.dataTransfer.dropEffect = 'copy';
+    clearTimeout(leaving.current); leaving.current = setTimeout(() => hold(false), 260);
+    if (!held) hold(true);
+  };
+  const dropped = (event: DragEvent) => { hold(false); if (mode) return; if (overlay && !open) setOpen(true); take(event, event.dataTransfer); };
+  const filled = !!draft.trim() || !!view.attachments.length || !!view.images.length || !!view.files?.length;
   function say(text: string) { stick.current = true; void adding.current.then(() => send({ type: 'send', text })); }
   function submit() {
     if (!filled) return;
@@ -289,10 +312,11 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   const edge = big || phone && kind !== 'ball' ? 12 : 8;
   const inset = (wanted: number, space: number) => clamp(big || phone && kind !== 'ball' ? 12 : wanted, edge, Math.max(edge, space - edge));
   const x = inset(placed ? own.x ?? 20 : 20, room.width - size.w), y = inset(placed ? own.y ?? 20 : 20, room.height - size.h) + room.keyboard;
+  const resizable = overlay && open && !mode && !big && !phone;
   const lastRoom = useRef(room), resizing = useRef(false);
   useLayoutEffect(() => {
     let wobble = 0;
-    body.current ??= createBody(shell.current!, overlay, (vx, vy) => {
+    body.current ??= createBody(shell.current!, overlay, () => grip.current, (vx, vy) => {
       // It looks where it is going, and is shaken up on arrival.
       const fast = Math.hypot(vx, vy);
       if (face.mood === 'fly' && fast > 60) face.look(vx / 700, vy / 700, 0.4);
@@ -305,7 +329,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
     body.current!.to(overlay ? { kind, side, x, y, ...size } : { kind: 'open', side: 'right', x: 0, y: 0, w: room.width, h: room.height }, { page: room.width, jump: changed || resizing.current || !overlay, throwing: hand.current });
     hand.current = undefined;
   }, [kind, side, x, y, size.w, size.h, room]);
-  useLayoutEffect(() => body.current!.mood(), [mood]);
+  useLayoutEffect(() => body.current!.mood(), [mood, resizable]);
   useEffect(() => () => body.current?.stop(), []);
   const resize = (next: boolean) => { patch({ panel: { ...view.panel, big: next } }); face.nudge(next ? 60 : -30, 1.2); };
   function drag(event: PointerEvent, edge?: 'width' | 'height' | 'corner') {
@@ -359,8 +383,6 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   const tap = (work: () => void) => () => { if (!dragged.current) work(); dragged.current = false; };
 
   const off = paused(site?.changes ?? []);
-  const gate = !view.account ? { title: 'Connect a model', text: `${name} runs in your browser and uses your own model account.`, yes: 'Connect', run: connect }
-    : !view.consent ? { title: `Let ${name} use your pages?`, text: `When you ask for something, it reads and operates the page you are on, and other sites the task needs. What it reads goes to ${view.account.provider || 'the model'}. Nothing is sent until you ask.`, yes: 'Allow', run: () => { patch({ consent: true }); feel('happy', 2000); } } : undefined;
   const nudges: [string, () => void][] = gate || view.approval || busy ? [] : view.status === 'paused' ? [['Continue', () => send({ type: 'continue' })]]
     : view.lines.length ? [] : starters.map(text => [text, () => say(text)]);
   /** The face reacts to where the decision is heading. Only when the pointer really moves: the button may have appeared under a resting one. */
@@ -369,22 +391,24 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   const list = turns(view.lines), busyNow = busy && !view.approval, ended = list.at(-1);
 
   const classes = ['shell', side, kind === 'peek' && 'peek', open && overlay && 'open', !overlay && 'panel open', mode && 'tool', big && 'big', overlay && room.height < 400 && 'short', moving && 'moving', hidden && 'shy'].filter(Boolean).join(' ');
-  return <div class={classes} ref={shell} data-mood={mood} onPointerDown={wake} onKeyDown={event => {
+  return <><div class={classes} ref={shell} data-mood={mood} onDragOver={over} onDrop={dropped} onPointerDown={wake} onKeyDown={event => {
     wake();
     if (event.key !== 'Escape' || mode) return;
     if (menu || more) { setMenu(undefined); setMore(false); field.current?.focus(); } else if (sheet) setSheet(false); else if (big) resize(false); else if (overlay && open) setOpen(false);
   }}>
+    <Sky mood={mood} width={Math.ceil(overlay ? size.w : room.width)} height={Math.ceil(overlay ? size.h : room.height)}/>
     <button type="button" class="face" aria-label="Poke the assistant" tabIndex={open && !mode ? 0 : -1} onPointerDown={event => drag(event as any)}
       onClick={tap(() => { if (state.current) face.blink(); else { clearTimeout(calm.current); face.poke(); } })} ref={node => { if (node && face.node.parentNode !== node) node.append(face.node); }}/>
     <section class="in" role="dialog" aria-label={name} inert={!open || !!mode}>{shown && <>
       {open && !mode && <div class="grab" onPointerDown={event => drag(event as any)} onDblClick={() => overlay && !phone && resize(!big)} aria-hidden="true"/>}
       <div class="corner first">
         {!!view.lines.length && <IconButton name="compose" label="New chat" onClick={() => { send({ type: 'clear' }); setSheet(false); feel('hello', 1400); }}/>}
-        <IconButton name="site" label="This site" aria-pressed={sheet} onClick={() => setSheet(!sheet)}/></div>
+        {changed(site) && <IconButton name="site" label="This site" aria-pressed={sheet} onClick={() => setSheet(!sheet)}/>}</div>
       <div class="corner last">
         {!!site?.changes.length && <IconButton name={off ? 'hidden' : 'eye'} label={off ? 'Show my changes' : 'Show original site'} aria-pressed={!off} onClick={() => send({ type: 'toggle-all', id: '' })}/>}
         {overlay && !phone && <IconButton name={big ? 'smaller' : 'bigger'} label={big ? 'Make it smaller' : 'Make it bigger'} onClick={() => resize(!big)}/>}
         {overlay && <IconButton name="close" label="Close chat" onClick={() => setOpen(false)}/>}</div>
+      {(site?.versions?.length ?? 0) > 1 && !gate && <Timeline rows={site!.versions!} room={(overlay ? size.w : room.width) - 28} busy={busy} go={id => send({ type: 'restore', id })}/>}
       <main class="log" ref={feed} tabIndex={0} aria-label="Conversation" onScroll={event => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div class="rows" ref={rows}>
         {gate ? <div class="row them"><div class="card"><strong>{gate.title}</strong><p>{gate.text}</p></div></div> : <>
           {!view.lines.length && <p class="row them">Hi! What can I do for you?</p>}
@@ -406,41 +430,44 @@ export function App({ view, site, surface, name = brand, models, send, start, co
           <button type="button" class="all" onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'task' })}>Allow all in this task</button></div>
           : null}
           <form class="composer" onSubmit={event => { event.preventDefault(); submit(); }}
-            onPaste={event => take(event, event.clipboardData)} onDrop={event => take(event, event.dataTransfer)}
-            onDragOver={event => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault(); }}>
+            onPaste={event => take(event, event.clipboardData)}>
             {problem && <p class="problem" role="alert">{problem}</p>}
-            {!!(view.images.length + view.attachments.length) && <div class="tray">
+            {!!(view.images.length + view.attachments.length + (view.files?.length ?? 0)) && <div class="tray">
               {view.images.map(item => <div class="file pictured" key={item.id}><Thumb data={item.thumb}/>
                 <button type="button" class="remove" aria-label="Remove image" title="Remove" onClick={() => patch({ images: view.images.filter(other => other.id !== item.id) })}><Icon name="close"/></button></div>)}
+              {view.files?.map(item => <div class="chip" key={item.id}><span title={item.name}><Icon name="notes"/><span>{item.name}</span><small>{item.size < 1024 * 1024 ? `${Math.max(1, Math.round(item.size / 1024))} KB` : `${(item.size / 1048576).toFixed(1)} MB`}</small></span>
+                <IconButton name="close" label="Remove" onClick={() => patch({ files: view.files!.filter(other => other.id !== item.id) })}/></div>)}
               {view.attachments.map(item => <div class="chip" key={item.id}><span title={item.selector}><Icon name="pick"/><span>{item.comment || `${item.label} ${item.text}`}</span></span>
                 <IconButton name="close" label="Remove" onClick={() => patch({ attachments: view.attachments.filter(other => other.id !== item.id) })}/></div>)}</div>}
-            <textarea ref={field} rows={1} value={draft} aria-label="Message" placeholder={view.approval ? 'Yes, no, or what to do instead' : busy ? 'Add or correct something' : mood === 'sleep' ? 'Zzz' : mood === 'bored' ? 'Still here if you need me' : mood === 'oops' ? 'Want to try that again?' : 'Ask, or give me a task'}
-              onFocus={() => { setMenu(undefined); setMore(false); }} onInput={event => type(event.currentTarget.value)}
-              onKeyDown={event => {
-                if (event.isComposing || event.keyCode === 229) return;
-                if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); }
-              }}/>
-            <div class={more ? 'kit more' : 'kit'}>
+            <div class={more ? 'line more' : 'line'}>
               <IconButton name="more" class="plus" label={more ? 'Fewer options' : 'More options'} aria-expanded={more} onClick={() => { setMenu(undefined); setMore(!more); }}/>
               <div class="extra" inert={!more}><div>
+                {tools('pick', 'Select something on the page', 'pick', () => start('pick'))}
                 {canDraw && tools('draw', 'Draw on the page', 'draw', () => start('draw'))}
-                {tools('image', 'Add a picture', 'image', () => { files.current!.value = ''; files.current!.click(); })}
-                <IconButton name="shield" label={approvals.find(item => item.id === view.mode)!.name} aria-expanded={menu === 'mode'} aria-haspopup="true" onClick={() => setMenu(menu === 'mode' ? undefined : 'mode')}/></div></div>
-              {tools('pick', 'Select something on the page', 'pick', () => start('pick'))}
-              {view.account?.provider && <button type="button" class="model" aria-haspopup="true" aria-expanded={menu === 'model'} aria-label={`Model: ${modelLabel(view.account.model, models)}`} title={view.account.model}
-                onClick={() => { if (menu !== 'model') send({ type: 'models' }); setMenu(menu === 'model' ? undefined : 'model'); }}><span>{modelLabel(view.account.model, models)}</span><Icon name="down"/></button>}
-              <div class="go">{busyNow && <button type="button" class="stop" aria-label="Stop" title="Stop" onClick={() => send({ type: 'stop' })}><Icon name="stop"/></button>}
-                <button class={busyNow && !filled ? 'send away' : 'send'} aria-label="Send" title="Send" disabled={!filled}><Icon name="send"/></button></div>
-            </div>
-            <input ref={files} type="file" accept="image/*" multiple hidden onChange={event => add([...event.currentTarget.files ?? []])}/>
-          </form>
-          {menu === 'model' && view.account && <ModelMenu account={view.account} models={models} settings={() => { setMenu(undefined); connect(); }}
+                <IconButton name="shield" label={approvals.find(item => item.id === view.mode)!.name} aria-expanded={menu === 'mode'} aria-haspopup="true" onClick={() => setMenu(menu === 'mode' ? undefined : 'mode')}/>
+                {!changed(site) && kept(site) && tools('kept', 'Kept from this site', 'notes', () => setSheet(true))}</div></div>
+              <div class="bar" onPointerDown={event => { if (event.target === event.currentTarget) { event.preventDefault(); field.current?.focus(); } }}>
+                <textarea ref={field} rows={1} value={draft} aria-label="Message" placeholder={more ? 'Ask' : view.approval ? 'Yes, no, or what to do instead' : busy ? 'Add or correct something' : mood === 'sleep' ? 'Zzz' : mood === 'bored' ? 'Still here if you need me' : mood === 'oops' ? 'Want to try that again?' : 'Ask, or give me a task'}
+                  onFocus={() => { setMenu(undefined); setMore(false); }} onInput={event => type(event.currentTarget.value)}
+                  onKeyDown={event => {
+                    if (event.isComposing || event.keyCode === 229) return;
+                    if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); }
+                  }}/>
+                {view.account?.provider && !more && !busyNow && <button type="button" class="model" aria-haspopup="true" aria-expanded={menu === 'model'} aria-label={`Model: ${modelLabel(view.account.model, models)}`} title={modelLabel(view.account.model, models)}
+                  onClick={() => { if (menu !== 'model') send({ type: 'models' }); setMenu(menu === 'model' ? undefined : 'model'); }}>{shortModel(modelLabel(view.account.model, models))}</button>}
+                {menu === 'model' && !more && !busyNow && view.account && <ModelMenu account={view.account} models={models} settings={() => { setMenu(undefined); connect(); }}
             choose={id => { setMenu(undefined); if (id !== view.account!.model) { send({ type: 'model', id }); feel('wink', 900); } field.current?.focus(); }}/>}
+                <div class="go">{busyNow && <button type="button" class="stop" aria-label="Stop" title="Stop" onClick={() => send({ type: 'stop' })}><Icon name="stop"/></button>}
+                  <button class={busyNow && !filled ? 'send away' : 'send'} aria-label="Send" title="Send" disabled={!filled}><Icon name="send"/></button></div>
+              </div>
+            </div>
+          </form>
           {menu === 'mode' && <div class="menu modes" role="dialog" aria-label="When to ask"><div role="listbox">{approvals.map(item => <button type="button" role="option" class="pick" key={item.id} aria-selected={item.id === view.mode} onClick={() => { patch({ mode: item.id }); setMenu(undefined); }}>
             <span>{item.name}<small>{item.note}</small></span>{item.id === view.mode && <Icon name="check"/>}</button>)}</div></div>}
         </>}
       </div>
-      {sheet && <SiteSheet site={site} send={send} close={() => setSheet(false)}/>}
+      {held && <div class="drop"><Icon name="notes"/></div>}
+      {sheet && site && (changed(site) || kept(site)) && <SiteSheet site={site} send={send} close={() => setSheet(false)}/>}
     </>}</section>
     {mode && <div class="toolbar"><span role="status">{mode.hint}</span><div class="toolbar-kit">
       {mode.buttons.map(item => item.pen ? <button type="button" key={item.label} class="pen" style={{ '--pen': item.pen }} aria-label={item.label} aria-pressed={!!item.on} onClick={item.run}/>
@@ -449,6 +476,8 @@ export function App({ view, site, surface, name = brand, models, send, start, co
       <button type="button" class="done" aria-label="Done" title="Done" onClick={mode.done}><Icon name="check"/></button></div></div>}
     {kind === 'peek' && <p class="says" role="status">{peek}</p>}
     {overlay && !open && !mode && <button type="button" class="hit" aria-label="Open chat" title={busy ? view.activity || 'Working' : `Ask ${name}`} onPointerDown={event => drag(event as any)} onPointerEnter={wake} onClick={tap(() => setOpen(true))}/>}
-    {overlay && open && !mode && !big && !phone && <><div class="edge top" onPointerDown={event => drag(event as any, 'height')} aria-hidden="true"/><div class="edge side" onPointerDown={event => drag(event as any, 'width')} aria-hidden="true"/><div class="edge corner" onPointerDown={event => drag(event as any, 'corner')} aria-hidden="true"/></>}
-  </div>;
+    {resizable && <><div class="edge top" onPointerDown={event => drag(event as any, 'height')} aria-hidden="true"/><div class="edge side" onPointerDown={event => drag(event as any, 'width')} aria-hidden="true"/></>}
+  </div>
+    {/* Beside the chat, not in it: a rounded box cannot be grabbed at the very tip of its corner. */}
+    {resizable && <div class={`grip ${side}`} ref={grip} onPointerDown={event => drag(event as any, 'corner')} aria-hidden="true"/>}</>;
 }

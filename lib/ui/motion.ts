@@ -26,7 +26,7 @@ export function typeScale() {
 }
 
 /** `free` is false in the side panel, which the browser sizes. `moved` hears how fast it goes, in pixels a second. */
-export function createBody(shell: HTMLElement, free: boolean, moved: (vx: number, vy: number) => void) {
+export function createBody(shell: HTMLElement, free: boolean, corner: () => HTMLElement | null, moved: (vx: number, vy: number) => void) {
   const now = Object.fromEntries(names.map(name => [name, 0])) as Record<Name, number>;
   const speed = { ...now }, goal = { ...now };
   let kind: Kind = 'ball', side: Side = 'right', page = 0;
@@ -56,6 +56,9 @@ export function createBody(shell: HTMLElement, free: boolean, moved: (vx: number
     set('border-radius', `${Math.max(0, now.r).toFixed(1)}px`);
     set('--in-w', `${inside.w.toFixed(1)}px`); set('--in-h', `${now.h.toFixed(1)}px`);
     set('--part', (laid ? clamp((now.h - ball) / Math.max(1, laid.h - ball)) : kind === 'open' ? 1 : 0).toFixed(3));
+    // The grip follows the corner that is free to move.
+    const grip = corner();
+    if (grip) { grip.style.setProperty(side, `${(now.x + now.w).toFixed(1)}px`); grip.style.setProperty(side === 'left' ? 'right' : 'left', 'auto'); grip.style.setProperty('bottom', `${(now.y + now.h).toFixed(1)}px`); }
     // Small, it stretches the way it flies. Large, it swings a little like something held at the top.
     const vx = side === 'right' ? -speed.x : speed.x, vy = -speed.y, small = kind === 'ball' || kind === 'peek';
     const along = small ? clamp(Math.abs(vx) / 7000, 0, 0.2) : 0, up = small ? clamp(Math.abs(vy) / 7000, 0, 0.2) : 0;

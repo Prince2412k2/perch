@@ -1,14 +1,32 @@
-// Images the user pastes or drops into the message box.
+// What the user pastes or drops into the chat: pictures, and files with text in them.
 import { useEffect, useRef } from 'preact/hooks';
 import { uid } from '../kv';
-import type { Picture } from '../session';
+import type { Picture, TextFile } from '../session';
 
-/** The images in a paste or drop. Copied text that merely comes with a picture of itself, as from a spreadsheet, stays text. */
-export function imagesIn(data: DataTransfer | null): File[] {
-  const files = [...data?.files ?? []].filter(file => /^image\/(png|jpe?g|gif|webp|bmp|avif)$/.test(file.type));
+export const mostBytes = 5 << 20;
+const picture = /^image\/(png|jpe?g|gif|webp|bmp|avif)$/;
+
+/** The files in a paste or drop. Copied text that merely comes with a picture of itself, as from a spreadsheet, stays text. */
+export function filesIn(data: DataTransfer | null): File[] {
+  const files = [...data?.files ?? []];
   const rows = (data?.getData('text/plain') ?? '').split('\n').map(row => row.trim()).filter(Boolean);
   // A file copied in a file manager brings its own name, or its address, along as text.
   return rows.every(row => /^(https?|file|data|blob):\S+$/.test(row) || files.some(file => row.endsWith(file.name))) ? files : [];
+}
+
+/** A file as the chat can take it, or in words why not. */
+export async function readFile(file: File): Promise<{ image: Picture } | { file: TextFile } | { problem: string }> {
+  const name = file.name || 'This file';
+  if (file.size > mostBytes) return { problem: `${name} is over 5 MB.` };
+  if (picture.test(file.type)) return shrink(file).then(image => ({ image }), () => ({ problem: `${name} could not be read.` }));
+  const bytes = new Uint8Array(await file.arrayBuffer().catch(() => new ArrayBuffer(0)));
+  if (!bytes.length) return { problem: `${name} is empty or a folder.` };
+  const wide = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : undefined;
+  // Whether it is text is decided by what is in it, not by its name.
+  if (!wide && (bytes.subarray(0, 8000).includes(0) || /^%PDF|^PK\x03\x04|^\{\\rtf/.test(String.fromCharCode(...bytes.subarray(0, 8))))) return { problem: `I can’t read ${name}. Pictures and text files work.` };
+  let text: string;
+  try { text = new TextDecoder(wide ?? 'utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }
+  return { file: { id: uid(), name: name.slice(0, 120), size: file.size, text } };
 }
 
 /** Makes an image small enough to send, and a thumbnail to show. */

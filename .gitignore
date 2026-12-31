@@ -7,3 +7,5 @@ runtime/pkg/
 *.tsbuildinfo
 .DS_Store
 session-*.json
+unpack/target/
+unpack/pkg/

@@ -2,8 +2,9 @@
 // Files live in IndexedDB; a Rust shell searches them in memory.
 import type { Files as Native } from '../runtime/pkg/anybot_shell';
 
-export type Entry = { path: string; text?: string; bytes?: Uint8Array; type?: string; /** Where a library file was downloaded from. */ from?: string };
-export type FileStats = { count: number; bytes: number };
+export type Entry = { path: string; text?: string; bytes?: Uint8Array; type?: string; /** Where a library file was downloaded from. */ from?: string; /** Its original sources are in the copy too. */ mapped?: boolean };
+/** `at` is when the site was copied, `code` that only its code was. */
+export type FileStats = { count: number; bytes: number; at?: number; code?: boolean; unpacked?: boolean };
 export type Workspace = {
   shell(origin: string, command: string): Promise<string>;
   read(origin: string, path: string): Promise<Entry | undefined>;
@@ -11,7 +12,11 @@ export type Workspace = {
   /** Removes a file, or a folder with everything in it. */
   remove(origin: string, path: string): Promise<void>;
   below(origin: string, folder: string): Promise<Entry[]>;
+  /** Puts these files in place of everything in the folder, all at once: a failed copy leaves the old one. */
+  replace(origin: string, folder: string, entries: Entry[], about?: Partial<FileStats>): Promise<void>;
   stats(origin: string): Promise<FileStats>;
+  /** Adds to what is known about the copy. */
+  mark(origin: string, about: Partial<FileStats>): Promise<void>;
 };
 
 export const tidy = (path: string) => {
@@ -39,6 +44,9 @@ async function transact<T>(mode: IDBTransactionMode, work: (store: IDBObjectStor
   });
 }
 const key = (origin: string, path: string) => `${origin}\n${path}`;
+/** Beside the files: no path starts like this. */
+const aboutKey = (origin: string) => `${origin}\n#site`;
+const sizes = (list: Entry[]): FileStats => ({ count: list.length, bytes: list.reduce((sum, item) => sum + (item.bytes?.length ?? item.text?.length ?? 0), 0) });
 const under = (origin: string, folder: string) => { const start = key(origin, folder === '/' ? '/' : `${folder}/`); return IDBKeyRange.bound(start, `${start}\uffff`); };
 
 /** `fixed` files come with Perch: they are the same on every site and cannot be changed. */
@@ -67,13 +75,29 @@ export function workspace(native: () => Promise<{ Files: new () => Native }>, fi
     },
     async remove(origin, path) {
       const target = tidy(path);
-      await transact('readwrite', store => { store.delete(key(origin, target)); store.delete(under(origin, target)); });
+      await transact('readwrite', store => { store.delete(key(origin, target)); store.delete(under(origin, target)); if (target === '/site') store.delete(aboutKey(origin)); });
       if (loaded?.origin === origin) (await loaded.files).remove(target);
+    },
+    async replace(origin, folder, entries, about) {
+      const target = tidy(folder);
+      await transact('readwrite', store => { store.delete(under(origin, target)); for (const entry of entries) store.put(entry, key(origin, entry.path)); if (target === '/site') store.put({ ...sizes(entries), at: Date.now(), ...about }, aboutKey(origin)); });
+      if (loaded?.origin === origin) { const files = await loaded.files; files.remove(target); for (const entry of entries) put(files, entry); }
     },
     below: (origin, folder) => all(origin, tidy(folder)),
     async stats(origin) {
-      const list = [...await all(origin, '/site'), ...await all(origin, '/libs')];
-      return { count: list.length, bytes: list.reduce((sum, item) => sum + (item.bytes?.length ?? item.text?.length ?? 0), 0) };
+      let site = await transact<FileStats | undefined>('readonly', store => store.get(aboutKey(origin)) as IDBRequest<any>);
+      // Copies from before this was written down are counted once.
+      if (!site) {
+        const count = await transact<number>('readonly', store => store.count(under(origin, '/site')));
+        site = count ? sizes(await all(origin, '/site')) : { count: 0, bytes: 0 };
+        if (count) await transact('readwrite', store => { store.put(site, aboutKey(origin)); });
+      }
+      const libraries = sizes(await all(origin, '/libs'));
+      return { ...site, count: site.count + libraries.count, bytes: site.bytes + libraries.bytes };
+    },
+    async mark(origin, about) {
+      const site = await transact<FileStats | undefined>('readonly', store => store.get(aboutKey(origin)) as IDBRequest<any>);
+      if (site) await transact('readwrite', store => { store.put({ ...site, ...about }, aboutKey(origin)); });
     },
   };
 }

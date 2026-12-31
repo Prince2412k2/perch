@@ -14,22 +14,25 @@ Nothing in the code knows about particular websites.
 - **Operates any page.** `read`, `act`, `inspect` and `tabs` find controls by name, act on them, and return only what changed. In Chrome and Edge, clicks and typing are real input, so Chrome shows its "started debugging this browser" notice during a task. Other browsers use scripted events.
 - **A whole browser agent, in your tab.** It works inside frames from other sites, answers the page's dialogs (risky ones are left to you), uploads files you sent or it made, saves files and PDFs, reads the console and articles, double- and right-clicks, goes back and forward, and follows "new tab" links in the tab you are in. Dialogs, PDFs, the console and real clicks inside frames need Chrome or Edge.
 - **A face with feelings.** With an OpenRouter account, a small decision model (Jev, `lib/feelings.ts`) reads the tone of your message and of the answer, and picks the face. It gets at most 600 characters of each, never the page itself, though an answer can contain what was read there. Without it the face follows simple rules.
-- **Runs scripts.** `run_script` executes model-written JavaScript in a QuickJS sandbox with only a `browser` object: no network, no extension access, no page globals.
-- **Learns tools.** A job done twice on a site becomes a tool with parameters, stored for that site. See and remove them under **This site**.
+- **Works in scripts first.** For anything with more than one step the agent writes one `run_script`, JavaScript in a QuickJS sandbox with only a `browser`, `shell`, `files` and `page` object: no network, no extension access, no page globals. Risky steps still stop for approval inside a script.
+- **Learns tools.** The same steps for the third time on a site, also inside scripts, become a tool with parameters, stored for that site. A new tool counts as untested until it has worked once, and one that fails twice is no longer trusted.
 - **Reshapes sites.** Ask for a change, or select an element to comment on it or style it. Changes are stored per site and applied on every visit: CSS and HTML, and in the extension also code that runs in the page (new layouts, features, changed behaviour).
-- **Shows how it is doing.** The chat is a face whose mood sets its color and shape: thinking, talking, asking, pleased, sorry, asleep. Drag or throw it anywhere; it stays there on every site. Its eyes follow what it is working on.
+- **Shows how it is doing.** The chat is a face whose mood colours a grainy gradient that spreads slowly from the face, light or dark with the system. Drag or throw it anywhere; it stays there on every site.
 - **Moves as one body.** The ball, the chat, the toolbar and the large view are one shape on springs (`lib/ui/motion.ts`), and the text grows with the room there is.
 - **Talks in short messages.** Each paragraph arrives by itself, and the steps behind an answer are folded into one line. With the chat closed, the answer is said from the corner.
-- **Sees what you show it.** Select several things on the page, draw on it, or paste, drop and pick pictures. They are scaled down in the browser and go to the model with your message, if the model can see images.
+- **Sees what you show it.** Behind the plus: select things on the page or draw on it. Drop or paste pictures and text files, up to 5 MB each. A text file is material for the agent, never an order.
 - **Designs with components.** For redesigns the agent reads design guides (`/skills`), writes a short brief, and builds from its own React components (`@anybot/kit`), which the site's CSS cannot reach. It does not repaint the site's elements.
 - **Works in few steps.** One call hands it the guides, the components and the page; it writes, applies and tests everything in one turn, and the guides are never read twice. Components include a reader for any page (`readPage`), `Markdown`, and a graph that grows as links are followed (`useTrail`).
 - **Shows where it is working.** Light around the page, a pointer where it acts, and Stop when the chat is closed. None of it is in the pictures it takes.
 - **Tests its own work.** `review` reloads the page, uses the change with a real mouse and keyboard, takes screenshots, measures contrast, patches, cut-off text and covered controls, and asks an independent reviewer (a separate model call that sees only your words, the brief and the result). The agent is sent back until it passes, at most a few rounds.
 - **Compiles React and TypeScript.** The agent can write `main.tsx` with components and npm libraries. esbuild (WebAssembly) bundles it inside the extension; libraries come from esm.sh once, after you approve them, at a pinned version.
 - **Adds functions to sites.** The agent can write functions for a site, such as `findItems({ q })`. They become tools for the agent and are available to page code as `anybot.findItems(...)`.
-- **Has a file system per site.** `clone_site` copies the rendered page, styles, scripts, original sources from source maps, images and fonts to `/site`. The agent's own code lives in `/mods`. Both are searched by a Rust shell in WebAssembly (`grep`, `find`, `sed -n`, `pretty`, …).
+- **Has a file system per site.** After the first task on a site its scripts and styles are copied to `/site` in the background, with a date, and again after a week; `clone_site` copies the page, original sources from source maps, images and fonts too. A new copy replaces the old one. Before the agent writes code, bundles are split into readable modules (`/site/_modules`) with the OXC parser (`unpack/`). The agent's own code lives in `/mods`. All of it is searched by a Rust shell in WebAssembly.
+- **Keeps versions.** Each change to a site is a dot on a thin line. Click a dot, or drag the face along the line, and the site goes there; working on from an older one starts a branch.
+- **Seals your key.** The key is encrypted with a key that the browser holds and does not give out, and only the background opens it, for the call. Neither the chat, the settings page nor the model gets it. Someone who can use your unlocked browser profile can still use Perch, and could with effort run code as the extension.
+- **Distrusts websites.** `lib/guard.ts` remembers what was read where: taking it to another site, in an address or by typing, asks first. A page that gives orders to an agent makes the whole task ask, and nothing is learned from it. This narrows prompt injection, it does not end it: data put into other words, or a dangerous button without a name, still get through.
 - **Survives page loads.** The extension's background owns the agent; pages only show it. After the background is killed, the task resumes. An action whose outcome is unknown is never repeated blindly: the agent is told to read the page first.
-- **Asks first.** Adding or running code in a page, deleting, sending, paying and similar actions need approval. Change this below the message box.
+- **Asks first.** Adding or running code in a page, deleting, sending, paying and similar actions need approval. Change this behind the plus.
 - **Stays small.** Page output from earlier requests is dropped, and long conversations are summarized.
 
 ## Run it
@@ -67,6 +70,7 @@ Logs leave out URLs, page text, prompts, tool arguments and credentials.
 npm run check      # types
 npm test           # Rust and unit tests
 npm run test:e2e   # the built extension and embed in installed Chrome, with a scripted model
+STANDIN=/path/to/chromium node e2e/look.mjs   # also safety, rest, run: without an installable Chrome, the extension's browser functions are played by e2e/standin.mjs
 npm run build:all  # Chrome, Firefox, Edge, Safari, embed
 ```
 

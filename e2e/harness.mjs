@@ -118,7 +118,7 @@ async function answer(req, res) {
   requests.push(request);
   const last = request.messages.at(-1);
   const flat = message => typeof message.content === 'string' ? message.content : (message.content ?? []).map(part => part.text ?? '').join('\n');
-  const reply = await script({ request, last: flat(last), role: last.role, text: flat, count: requests.length });
+  const reply = await script({ request, /** As the tool said it; `raw` still has the marks around page content. */ last: flat(last).replace(/<\/?from_the_page>\n?/g, '').replace(/\n$/, ''), raw: flat(last), role: last.role, text: flat, count: requests.length });
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   const send = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'test/model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
   // `also`: more calls in the same turn.
@@ -135,6 +135,21 @@ export async function launch() {
   const web = http.createServer((req, res) => req.url.startsWith('/v1/') ? answer(req, res) : site(req, res)).listen(0, '127.0.0.1');
   const api = https.createServer({ key: readFileSync(join(dir, 'k.pem')), cert: readFileSync(join(dir, 'c.pem')) }, (req, res) => void answer(req, res).catch(error => { if (/Assertion/.test(error.name)) console.log('      model:', error.message.slice(0, 900)); res.destroy(); })).listen(0, '127.0.0.1');
   await Promise.all([web, api].map(server => server.listening || new Promise(done => server.once('listening', done))));
+  const connected = worker => async () => (await worker()).evaluate(() => new Promise((done, fail) => {
+    const open = indexedDB.open('anybot-settings', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('settings');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('settings', 'readwrite');
+      tx.objectStore('settings').put({ provider: 'openrouter', secret: 'test-key', model: 'test/model' }, 'provider');
+      tx.oncomplete = () => chrome.storage.local.set({ providerRevision: String(Math.random()) }).then(done);
+    };
+  }));
+  if (process.env.STANDIN) {
+    const { launchStandin } = await import('./standin.mjs');
+    const made = await launchStandin(`MAP openrouter.ai:443 127.0.0.1:${api.address().port}, MAP *.test:80 127.0.0.1:${web.address().port}, MAP esm.sh:443 127.0.0.1:${api.address().port}, EXCLUDE 127.0.0.1`, resolve('.output/chrome-mv3'));
+    return { ...made, connect: connected(made.worker), async close() { await made.close(); web.close(); api.close(); rmSync(dir, { recursive: true, force: true }); } };
+  }
   const context = await chromium.launchPersistentContext(join(dir, 'profile'), {
     channel: 'chrome', headless: !process.env.HEADED, viewport: { width: 1200, height: 800 },
     // Playwright switches the back/forward cache off; people have it on.
@@ -197,7 +212,7 @@ export async function ui(page, fn, ...args) {
   if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
   return result.value;
 }
-export async function until(what, check, ms = 12000) {
+export async function until(what, check, ms = process.env.STANDIN ? 7000 : 12000) {
   const end = Date.now() + ms;
   let error;
   for (;;) {
@@ -209,7 +224,10 @@ export async function until(what, check, ms = 12000) {
 export const text = page => ui(page, root => root.textContent);
 export const has = (page, wanted, ms) => until(`chat shows "${wanted}"`, async () => (await text(page)).includes(wanted), ms);
 /** Presses a button only where a pointer would really reach it: something lying over it must fail the test. */
-export const press = (page, label) => until(`button ${label}`, () => ui(page, (root, name) => {
+export const press = async (page, label) => {
+  // These two lie behind the plus.
+  if (/^(Select something|Draw) on the page$/.test(label) && await ui(page, root => !root.querySelector('.line.more'))) { await press(page, 'More options'); await new Promise(done => setTimeout(done, 500)); }
+  return until(`button ${label}`, () => ui(page, (root, name) => {
   const button = [...root.querySelectorAll('button')].find(item => (item.getAttribute('aria-label') ?? item.textContent).trim() === name);
   if (!button) return false;
   button.scrollIntoView({ block: 'nearest' });
@@ -218,6 +236,7 @@ export const press = (page, label) => until(`button ${label}`, () => ui(page, (r
   button.click();
   return true;
 }, label));
+};
 export async function say(page, message) {
   await until('message box', () => ui(page, root => !!root.querySelector('form.composer textarea')));
   await ui(page, (root, value) => { const field = root.querySelector('form.composer textarea'); field.value = value; field.dispatchEvent(new Event('input', { bubbles: true })); }, message);

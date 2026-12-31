@@ -27,7 +27,7 @@ const springs = Object.fromEntries(parts.map((part) => [part, springFor(part)]))
 
 /** Two eyes and a mouth. Every part chases its place on a spring, so any mood flows into any other. */
 export function createFace(changed: (mood: Mood) => void) {
-  const line = { fill: "none", stroke: ink, "stroke-width": 7, "stroke-linecap": "round", "stroke-linejoin": "round" };
+  const line = { fill: "none", stroke: ink, class: "drawn", "stroke-width": 7, "stroke-linecap": "round", "stroke-linejoin": "round" };
   const id = `mood-eye-${count++}`;
   const eyes = [-1, 1].map((side) => ({
     side,
@@ -36,7 +36,7 @@ export function createFace(changed: (mood: Mood) => void) {
     pupil: svg("ellipse", { fill: ink }),
     shut: svg("path", line),
   }));
-  const mouth = svg("path", { ...line, fill: ink });
+  const mouth = svg("path", { ...line, fill: ink, class: "drawn filled" });
   const head = svg("g", {}, ...eyes.flatMap(({ side, white: ball, pupil, shut }) => [ball, svg("g", { "clip-path": `url(#${id}${side})` }, pupil), shut]), mouth);
   const node = svg(
     "svg",

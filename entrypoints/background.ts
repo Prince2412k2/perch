@@ -6,7 +6,9 @@ import type { Host } from '../lib/driver';
 import { builder } from '../lib/build';
 import { versioned } from '../lib/history';
 import { bundled } from '../lib/bundled';
+import { cloneSite, type Sources } from '../lib/clone';
 import { workspace } from '../lib/files';
+import { unpacker } from '../lib/unpack';
 import { bundle, hasCode, modFolder, nothing, present } from '../lib/mods';
 import { realInput } from '../lib/input';
 import { kv, within } from '../lib/kv';
@@ -14,7 +16,7 @@ import { modelChoices, modelName, type Access } from '../lib/model';
 import '../lib/providers';
 import { signIn } from '../lib/oauth';
 import { createSession, type Attachment, type Command, type View } from '../lib/session';
-import { getSettings, replaceCredentials, saveSettings, settingsChanged } from '../lib/settings';
+import { changeModel, getConnection, openSettings, replaceCredentials, saveSettings, settingsChanged } from '../lib/settings';
 import { buildKey, siteKey, togglePaused, type Change, type StoredBuild } from '../lib/site';
 import type { ModelCommand, PageTool, SiteCommand } from '../lib/ui/App';
 
@@ -227,7 +229,7 @@ async travel(by) {
       },
       async use(id, show) {
         const found = await browser.tabs.get(id).catch(() => undefined);
-        if (!found || found.incognito) throw new Error(`There is no tab ${id}.`);
+        if (!found || found.incognito || !web(found.pendingUrl ?? found.url)) throw new Error(`There is no website in a tab ${id}.`);
         setCurrent(id);
         if (show) await browser.tabs.update(id, { active: true });
       },
@@ -236,6 +238,8 @@ async travel(by) {
     ...(input && { input }),
     async screenshot(how) {
       const now = await tab();
+      // Never of the browser's or the extension's own pages, where a key may be being typed.
+      if (!web(now.url)) throw new Error('This is a browser page that cannot be looked at. Use tabs to open a website.');
       if ((!now.active || how?.direct) && input && await input.ready()) {
         const data = await input.picture().catch(() => undefined);
         if (data) return { data, mimeType: 'image/jpeg' };
@@ -330,7 +334,7 @@ async travel(by) {
   }
 
   async function access(): Promise<Access | undefined> {
-    const settings = await getSettings();
+    const settings = await openSettings();
     if (settings?.provider !== 'codex' || settings.expires > Date.now() + 60000) return settings;
     void logDiagnostic('provider.refresh', { provider: 'codex' });
     return refresh ??= refreshCodex(settings, AbortSignal.timeout(15000)).then(async next => {
@@ -347,7 +351,7 @@ async travel(by) {
   };
   const session = createSession({
     id: 'main', host, store: kv, sites, access, files,
-    ...(import.meta.env.BROWSER !== 'safari' && { design: true, build: builder(async () => WebAssembly.compile(await (await fetch(browser.runtime.getURL('/esbuild.wasm' as any))).arrayBuffer()), (url, init) => fetch(url, init)) }),
+    ...(import.meta.env.BROWSER !== 'safari' && { design: true, unpack: unpacker(async () => WebAssembly.compile(await (await fetch(browser.runtime.getURL('/unpack.wasm' as any))).arrayBuffer())), build: builder(async () => WebAssembly.compile(await (await fetch(browser.runtime.getURL('/esbuild.wasm' as any))).arrayBuffer()), (url, init) => fetch(url, init)) }),
     shell: async (pipeline, text) => {
       await native();
       return runPipeline(pipeline, text);
@@ -356,6 +360,8 @@ async travel(by) {
     siteChanged: () => { for (const [port, { origin }] of ports) void showSite(port, origin); },
     running(on) {
       working = on;
+      // Never beside a task: it would only slow that down.
+      if (on) copying?.abort(); else setTimeout(() => void copyCode().catch(() => {}), 1500);
       if (on) { news = []; touched = undefined; read = new Set(); }
       clearInterval(beat);
       // Any extension call resets the worker's idle timer; the alarm restarts it if it is killed anyway.
@@ -368,18 +374,38 @@ async travel(by) {
       void logDiagnostic(names[event], { task, ...fields });
     },
   });
+  let copying: AbortController | undefined;
+  /** After the first task on a site, its scripts and styles are copied, so that they are there once the agent wants to build something on it.
+   *  What the page says is not copied. A copy older than a week is made again. */
+  async function copyCode() {
+    if (session.view().status !== 'idle' || !session.view().consent || import.meta.env.BROWSER === 'safari') return;
+    const now = await tab();
+    if (!web(now.url)) return;
+    const { origin } = new URL(now.url!), old = await files.stats(origin);
+    if (old.at && Date.now() - old.at < 7 * 86_400_000 || old.count && !old.at) return;
+    copying?.abort();
+    const { signal } = copying = new AbortController();
+    const page = await host.pageItself('sources', { code: true }) as Sources;
+    if (new URL(page.url).origin !== origin || !page.assets.length) return;
+    const copy = await cloneSite({ page, code: true, signal, fetch: (url, init) => fetch(url, init) });
+    signal.throwIfAborted();
+    if (copy.entries.length < 2) return;
+    await files.replace(origin, '/site', copy.entries, { code: true });
+    for (const [port, info] of ports) if (info.origin === origin) void showSite(port, origin);
+  }
   // Registered synchronously, or the browser would not wake the worker for it.
   browser.alarms.onAlarm.addListener(() => {});
 
   void registerAll();
   const restored = (async () => {
     current = (await browser.storage.session?.get('currentTab').catch(() => undefined))?.currentTab as number | undefined;
-    session.account(await getSettings().catch(() => undefined));
+    // Opened once here, so that a key that can no longer be opened is asked for right away.
+    session.account(await openSettings().catch(() => undefined));
     await session.restore();
   })();
 
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes[settingsChanged]) void getSettings().then(settings => session.account(settings));
+    if (area === 'local' && changes[settingsChanged]) void getConnection().then(connection => session.account(connection));
   });
 
   async function siteCommand(origin: string, command: SiteCommand) {
@@ -426,12 +452,12 @@ async travel(by) {
       await restored;
       if (message.type === 'connect') return void browser.tabs.create({ url: browser.runtime.getURL('/popup.html') + '?page' });
       if (message.type === 'models') {
-        const settings = await getSettings();
+        const settings = await openSettings();
         return void (settings && modelChoices(settings).then(models => post(port, { models }), () => post(port, { models: [] })));
       }
       if (message.type === 'model') {
-        const settings = await getSettings();
-        if (settings && typeof message.id === 'string' && message.id.trim()) await saveSettings({ ...settings, model: modelName(settings.provider, message.id) });
+        const connection = await getConnection();
+        if (connection && typeof message.id === 'string' && message.id.trim()) await changeModel(connection, modelName(connection.provider, message.id));
         return;
       }
       if (message.type === 'start') {
@@ -472,7 +498,7 @@ async travel(by) {
 
   // The user drew on the page in front of them: a picture of exactly that tab, for that tab.
   browser.runtime.onMessage.addListener((message, sender, respond) => {
-    if (message?.anybot !== 'snap' || sender.id !== browser.runtime.id || !sender.tab?.active || sender.frameId !== 0) return;
+    if (message?.anybot !== 'snap' || sender.id !== browser.runtime.id || !sender.tab?.active || sender.frameId !== 0 || !web(sender.url)) return;
     void browser.tabs.captureVisibleTab(sender.tab.windowId, { format: 'jpeg', quality: 88 }).then(url => respond(url.slice(url.indexOf(',') + 1)), () => respond(undefined));
     return true;
   });

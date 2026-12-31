@@ -1,6 +1,6 @@
 import { brand } from './brand';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
-import { createDriver, Declined, type AgentStep, type Gate, type Host } from './driver';
+import { createDriver, Declined, outgoing, type AgentStep, type Gate, type Host } from './driver';
 import { uid } from './kv';
 import type { SiteTool, memoryFor } from './learn';
 import { checkScript, runScript } from './script';
@@ -9,6 +9,8 @@ import { tidy, type Entry, type Workspace } from './files';
 import { encode } from './picture';
 import { redact } from './input';
 import { carriesData } from './risk';
+import type { Guard } from './guard';
+import { unpackCopy, type Unpack } from './unpack';
 import { addedLines, type Upload } from './page';
 import { kitFiles, kitTypes } from './kit';
 import { lasting } from './compact';
@@ -19,7 +21,7 @@ import { criticRequest, drive, look, verdictOf, type Flow, type Verdict } from '
 
 export type Sites = { get(origin: string): Promise<Change[]>; set(origin: string, changes: Change[]): Promise<void>;
   builds?: { get(id: string): Promise<StoredBuild | undefined>; set(id: string, build: StoredBuild | undefined): Promise<void> } };
-export type Trace = { steps: string[]; failed: string[]; origin: string; declined: boolean; learned: boolean; usedTool: boolean;
+export type Trace = { steps: string[]; failed: string[]; /** The same steps, apart for each script and each row of actions. */ units: { steps: string[]; code?: string }[]; origin: string; declined: boolean; learned: boolean; usedTool: boolean;
   /** Where a visible change stands: `due` until it was reviewed, `revise` when the reviewer was not content. */
   review?: 'due' | 'revise' | 'done'; reviews: number; points: string; reviewing?: string;
   /** The change whose last version could not be applied. */
@@ -48,7 +50,7 @@ browser.query(find?) → [{ref, kind, name, row, checked, value, href}] (row = t
 browser.click(target, {confirm}?) · browser.set(target, value) · browser.press(key) · browser.scroll(to, inside?) · browser.wait(text or seconds) · browser.navigate(url, "back" or "forward") · browser.upload(target, file) · browser.dialog("accept" or "dismiss", text?) (click also takes {how: "double"|"right"|"shift"|"control"})
 browser.text(find?) → page text · browser.markdown() → the main content with links · browser.url()
 shell(command, text?) → grep, sed, sort, uniq, cut, head, tail, wc joined with |, over the text or over workspace files
-files.read(path) · files.write(path, text) (the workspace, where available) · page.call(name, args) → result of a page_ function
+files.read(path) · files.write(path, text) (the workspace, where available; files the user gave are under /files) · page.call(name, args) → result of a page_ function
 console.log(...). Failed actions throw. Approvals still apply. Return a JSON value.`;
 
 const modHelp = `The body of an async function that gets mod. It runs in the page's own JavaScript world on every visit, before the page is parsed, with full access to the DOM and the site's globals and requests.
@@ -63,7 +65,7 @@ export default async (mod) => { await mod.ready; const root = createRoot(mod.pla
 It starts once the page is parsed; to catch the site’s first requests, save a separate small change in plain JavaScript for that. Libraries that fetch workers, WebAssembly or other files while running may be blocked on strict sites. For anything the user sees, import components from '@anybot/kit' (see /kit/README.md): they are sealed off from the site's CSS.`;
 
 type Options = {
-  files?: Workspace; build?: Builder;
+  files?: Workspace; build?: Builder; guard?: Guard; unpack?: Unpack;
   host: Host; gate: Gate; sites: Sites; memory: ReturnType<typeof memoryFor>; trace: Trace;
   /** Design skills and components, where this browser can use them. */
   design?: boolean;
@@ -90,12 +92,12 @@ export function makeTools(options: Options) {
       if (!found) throw new Error('The user has not sent such a picture.');
       return { name: `picture.${found.mimeType.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'}`, type: found.mimeType, data: found.data };
     }
-    const entry = files && await files.read(await origin(), name);
+    const entry = files && await files.read(/^\/?files\//.test(name) ? 'the user' : await origin(), name);
     if (!entry) throw new Error(`There is no file ${name}. Give a workspace path or "picture". A file from the user's computer has to be chosen by the user.`);
     return fileOf(entry);
   }
   const fileOf = (entry: Entry): Upload => { const base = entry.path.split('/').at(-1)!; return { name: base, type: entry.type?.split(';')[0] || types[base.split('.').at(-1)!.toLowerCase()] || 'application/octet-stream', data: encode(entry.bytes ?? new TextEncoder().encode(entry.text ?? '')) }; };
-  const driver = createDriver(host, gate, fileFor, options.activity);
+  const driver = createDriver(host, gate, fileFor, options.activity, options.guard);
   const say = (content: string, isError = false) => ({ content: [{ type: 'text' as const, text: content.slice(0, 16000) }], details: {}, isError });
   const origin = async () => new URL((await host.where()).url).origin;
   const signalOr = (signal?: AbortSignal) => signal ?? new AbortController().signal;
@@ -109,6 +111,15 @@ export function makeTools(options: Options) {
     name, label, description, parameters: parameters as any, executionMode: 'sequential',
     execute: (_id, args, signal) => guard(signal, execute(args, signalOr(signal)).catch(error => { if (error instanceof Declined) trace.declined = true; throw error; })),
   });
+
+  /** Bundled code is taken apart the first time someone wants to look into it. */
+  async function ready(place: string, signal: AbortSignal) {
+    if (!options.unpack || !files) return '';
+    const { count, unpacked } = await files.stats(place);
+    if (!count || unpacked) return '';
+    options.activity('Sorting the site’s code…');
+    return unpackCopy(files, place, options.unpack, { signal }).catch(error => { signal.throwIfAborted(); return `Its bundled code could not be taken apart (${String((error as Error)?.message ?? error).slice(0, 80)}).`; });
+  }
 
   /** The saved changes as files, so that they can be read and edited like any code. */
   async function mirror(place: string) {
@@ -140,16 +151,27 @@ export function makeTools(options: Options) {
     return inPage(callSite(name, args));
   }
 
-  async function note(done: string) {
-    if (/^(clicked|double-clicked|right-clicked|set|pressed|dragged|chose|answered)/.test(done)) trace.steps.push(done.replace(/ \(the field now holds.*$/s, ''));
+  async function note(done: string, unit?: { steps: string[]; code?: string }) {
+    const before = trace.steps.length;
+    if (/^opened https?:/.test(done)) trace.steps.push(`opened ${redact(done.slice(7).replace(/#.*$/, '')).slice(0, 160)}`);
+    else if (/^(clicked|double-clicked|right-clicked|set|pressed|dragged|chose|answered|went)/.test(done)) trace.steps.push(done.replace(/ \(the field now holds.*$/s, ''));
+    if (trace.steps.length > before) {
+      // Actions that follow each other belong together, also over several calls.
+      if (!unit) { unit = trace.units.at(-1); if (!unit || unit.code) trace.units.push(unit = { steps: [] }); }
+      unit.steps.push(trace.steps.at(-1)!);
+    }
     trace.origin = await origin().catch(() => trace.origin);
   }
 
-  async function script(code: string, args: unknown, signal: AbortSignal) {
+  async function script(code: string, args: unknown, signal: AbortSignal, learn = true) {
     let declined = false;
+    const unit = { steps: [] as string[], code };
+    if (learn) trace.units.push(unit);
+    const did: string[] = [];
     const result = await runScript({
       code, args, signal, onLog: line => options.activity(line),
       call: async (name, arg) => {
+        if (/^(query|text|markdown)$/.test(name)) unit.steps.push('read');
         if (name === 'query') return host.page('query', arg);
         if (name === 'text') return host.page('read', { what: 'text', ...arg });
         if (name === 'markdown') return host.page('read', { what: 'markdown' });
@@ -162,7 +184,7 @@ export function makeTools(options: Options) {
         if (name.startsWith('file-')) {
           if (!files) throw new Error('There is no workspace here.');
           if (name === 'file-write') { const path = writable(arg.path); await files.write(await origin(), [{ path, text: arg.text }]); return path; }
-          const entry = await files.read(await origin(), arg.path);
+          const entry = await files.read(/^\/?files\//.test(arg.path) ? 'the user' : await origin(), arg.path);
           if (entry?.text === undefined) throw new Error(`${arg.path} is not a text file in the workspace.`);
           return entry.text;
         }
@@ -178,7 +200,8 @@ export function makeTools(options: Options) {
         try {
           const done = await driver.step(item as AgentStep, signal);
           options.activity(done);
-          await note(done);
+          did.push(done);
+          await note(done, unit);
           return done;
         } catch (error) {
           if (error instanceof Declined) declined = trace.declined = true;
@@ -187,7 +210,8 @@ export function makeTools(options: Options) {
       },
     });
     const parts = [
-      result.error ? `The script failed: ${result.error}` : `Returned: ${JSON.stringify(result.value ?? null).slice(0, 6000)}`,
+      // What it did before it failed must not be done twice.
+      result.error ? `The script failed: ${result.error}${did.length ? `\nDone before that, so do not repeat it:\n${did.slice(-25).map(item => `- ${item.slice(0, 160)}`).join('\n')}` : ''}` : `Returned: ${JSON.stringify(result.value ?? null).slice(0, 6000)}`,
       ...(result.logs.length ? [`Log:\n${result.logs.join('\n').slice(0, 3000)}`] : []),
       ...(host.input?.dialog() ? [`The page is asking: ${JSON.stringify(host.input.dialog()!.message)}. Answer with the step dialog.`] : []),
       ...(host.news?.() ?? []),
@@ -215,7 +239,7 @@ export function makeTools(options: Options) {
     define('read', 'Read page', 'Look at the current tab. what="controls" (default) lists headings and interactive controls with references; what="text" returns page text; what="markdown" returns the main content with its links, lists and tables, best for articles and results; frames from other sites are listed at the end; what="layout" shows the big boxes with position and size, for rearranging a page. Use find to search: for controls it also matches the text of the row they are in.',
       object({ what: { type: 'string', enum: ['controls', 'text', 'markdown', 'layout'] }, find: text, offset: { type: 'integer', description: 'Continue long text from here' } }),
       async args => say(args.what === 'layout' ? await host.page('layout') : await host.page('read', args))),
-    define('act', 'Act on page', 'Perform steps in order in the current tab; stops at the first failure. Each step has exactly one of click, set, press, hover, drag, scroll, wait, upload, dialog, navigate. Returns what each step did and what changed on the page.',
+    define('act', 'Act on page', 'Perform a single step, or a short fixed sequence, in the current tab; stops at the first failure. For a job with several steps use run_script. Each step has exactly one of click, set, press, hover, drag, scroll, wait, upload, dialog, navigate. Returns what each step did and what changed on the page.',
       object({ steps: { type: 'array', minItems: 1, items: stepSchema } }, ['steps']),
       async (args: { steps: AgentStep[] }, signal) => {
         const result = await driver.act(args.steps, signal);
@@ -227,8 +251,8 @@ export function makeTools(options: Options) {
         if (result.declined) trace.declined = true;
         return say(result.text, result.failed);
       }),
-    define('run_script', 'Run script', `Run a multi-step script locally, without a model round trip per step. ${scriptHelp}`,
-      object({ code: text, args: { type: 'object' }, purpose: { ...text, description: 'What it does, in a few words for the user' } }, ['code']),
+    define('run_script', 'Run script', `Your first choice for anything with more than one step: does a whole job in one call, without a model round trip per step. Risky steps still ask the user by themselves. ${scriptHelp}`,
+      object({ code: text, args: { type: 'object' }, purpose: { ...text, description: 'Always give this: what it does, in a few plain words for the user' } }, ['code']),
       async (args, signal) => { const result = await script(args.code, args.args, signal); return say(result.text, result.failed); }),
     define('inspect', 'Inspect element', 'Show one element’s stable CSS selector, ancestors, computed styles and HTML. Accepts a CSS selector, reference or visible name. For customizing a site.',
       object({ target: text }, ['target']), async args => say(await host.page('inspect', args))),
@@ -347,6 +371,8 @@ export function makeTools(options: Options) {
         params: { type: 'object', additionalProperties: text, description: 'Parameter name → meaning. All are strings.' }, code: text,
       }, ['name', 'description', 'params', 'code']),
       async (args: Pick<SiteTool, 'name' | 'description' | 'params' | 'code'>) => {
+        // What a page dictated must not come back on every visit.
+        if (options.guard?.order) return say('Not saved. A page in this task tried to give orders, so nothing is learned from it.', true);
         const name = args.name.toLowerCase().replace(/^site_/, '').replace(/[^a-z0-9_]+/g, '_').slice(0, 40);
         const problem = await checkScript(args.code);
         if (problem) return say(`Not saved. The script does not parse: ${problem}`, true);
@@ -359,7 +385,7 @@ export function makeTools(options: Options) {
   ];
   if (files) {
     base.push(
-      define('clone_site', 'Copy site', 'Copy the current page into the workspace: rendered HTML, stylesheets, scripts, original sources from source maps, images and fonts. Files land under /site, listed in /site/_index.txt. Slow. Only when you have to know how the site’s own code works, to patch or call it; not for reading content, restyling, or building your own view over the page. Then use shell.',
+      define('clone_site', 'Copy site', 'Copy the current page into the workspace: rendered HTML, stylesheets, scripts, original sources from source maps, images and fonts. Files land under /site, listed in /site/_index.txt with the time of the copy, and replace the last copy. Slow. Only when you have to know how the site’s own code works, to patch or call it; not for reading content, restyling, or building your own view over the page. Then use shell.',
         object({ pages: { type: 'array', items: text, description: 'More pages of this site to copy, as the server sends them. Only pages that merely show something.' } }),
         async (args: { pages?: string[] }, signal) => {
           const place = await origin();
@@ -368,14 +394,16 @@ export function makeTools(options: Options) {
           const page = await host.page('sources') as Sources;
           const copy = await cloneSite({ page, pages: args.pages?.slice(0, 20), signal, fetch: (url, init) => fetch(url, init), progress: options.activity });
           signal.throwIfAborted();
-          await files.write(place, copy.entries);
+          // In place of the last copy: files the site no longer has must not mislead anyone.
+          await files.replace(place, '/site', copy.entries);
+          const apart = await ready(place, signal);
           options.changed();
-          return say(`Copied ${copy.entries.length} files${copy.sources ? `, ${copy.sources} of them original sources under /site/_sources` : ''}.\n${await files.shell(place, 'tree -L 2 /site | head -n 50')}` +
+          return say(`Copied ${copy.entries.length} files${copy.sources ? `, ${copy.sources} of them original sources under /site/_sources` : ''}.${apart ? ` ${apart}` : ''}\n${await files.shell(place, 'tree -L 2 /site | head -n 50')}` +
             (copy.skipped.length ? `\n\nNot copied:\n${copy.skipped.slice(0, 15).join('\n')}${copy.skipped.length > 15 ? `\n… ${copy.skipped.length - 15} more` : ''}` : ''));
         }),
-      define('shell', 'Shell', 'Search and read the workspace of the current site with shell commands. /site is the copy made by clone_site, /mods/<name> is your code for this site, /notes is yours for findings worth keeping. ls, tree, find, cat, head, tail, sed -n, grep -rnoE, wc, sort, uniq, cut, tr, joined with | ; &&. "pretty file" breaks minified code into lines. Read only.' + (options.design ? ' /skills has guides for design work and /kit the interface components; both come with ' + brand + '.' : ''),
+      define('shell', 'Shell', 'Search and read the workspace of the current site with shell commands. /site is a copy of the site’s code (the page, pictures and fonts too after clone_site), with bundled code taken apart into readable files under /site/_modules, /mods/<name> is your code for this site, /notes is yours for findings worth keeping. ls, tree, find, cat, head, tail, sed -n, grep -rnoE, wc, sort, uniq, cut, tr, joined with | ; &&. "pretty file" breaks minified code into lines. Read only.' + (options.design ? ' /skills has guides for design work and /kit the interface components; both come with ' + brand + '.' : ''),
         object({ command: text }, ['command']),
-        async args => { const place = await origin(); await mirror(place); return say(await files.shell(place, args.command) || '(no output)'); }),
+        async (args, signal) => { const place = await origin(); await mirror(place); const apart = /\/site/.test(args.command) ? await ready(place, signal) : ''; return say((apart ? `(${apart})\n` : '') + await files.shell(place, args.command) || '(no output)'); }),
       define('write_file', 'Write file', `Write a workspace file under /mods or /notes.${host.code ? ` A change to the site is a folder /mods/<name>/ with any of: style.css; inserts.json ([{selector, position, html}]); mod.json ({"path": "/only/here"}); functions/<camelCase>.js, a function body starting with comments: a description, "// @param name meaning" lines, and "// @writes" if it changes data; main.js: ${modHelp}${options.build ? `\n${buildHelp}` : ''}\nNothing changes on the page until customize action="apply".` : ''}`,
         object({ path: text, content: text, files: { type: 'array', description: 'Several files at once, instead of path and content', items: object({ path: text, content: text }, ['path', 'content']) }, ...applyField }),
         async (args: { path?: string; content?: string; files?: { path: string; content: string }[]; apply?: string }, signal) => {
@@ -480,7 +508,8 @@ export function makeTools(options: Options) {
         if (args.action === 'open') {
           if (!args.url || !/^https?:\/\//.test(args.url)) return say('Give a full http(s) URL.', true);
           const from = (await host.where()).url;
-          if (carriesData(from, args.url)) await mayOpen(`Open ${args.url}`, 'This address sends information to another site.', signal);
+          const brings = options.guard?.carried(from, args.url), url = new URL(args.url);
+          if (brings || carriesData(from, args.url)) await mayOpen(`Send information to ${url.host}`, outgoing(url, brings), signal);
           const here = (await tabs.list()).find(tab => tab.current);
           if (here) mine.add(here.id);
           const id = await tabs.open(args.url, !!args.background);
@@ -582,14 +611,14 @@ export function makeTools(options: Options) {
         const reply = await callFunction(item.name, args, signal);
         return say(reply.report + (reply.error ? '\n\nThe site may have changed. Find out why and correct the function.' : ''), !!reply.error);
       })) : [];
-    return [...functions, ...(await memory.load(place)).tools.map(tool => define(`site_${tool.name}`, tool.name.replaceAll('_', ' '),
-      `${tool.description} (made by you on this site, used ${tool.uses} times${tool.failures ? `, failed the last ${tool.failures} times` : ''})`,
+    return [...functions, ...(await memory.load(place)).tools.filter(tool => tool.failures < 2).map(tool => define(`site_${tool.name}`, tool.name.replaceAll('_', ' '),
+      `${tool.description} (made by you on this site, ${tool.uses ? `worked ${tool.uses} times` : 'not tried yet'}${tool.failures ? ', failed the last time' : ''})`,
       object(Object.fromEntries(Object.entries(tool.params).map(([name, meaning]) => [name, { ...text, description: meaning }])), Object.keys(tool.params)),
       async (args, signal) => {
         trace.usedTool = true;
-        const result = await script(tool.code, args, signal);
+        const first = !tool.uses, result = await script(tool.code, args, signal, false);
         if (!result.declined) await memory.used(place, tool.name, !result.failed);
-        return say(result.text + (result.failed && !result.declined ? '\n\nThe site may have changed. Do the task with the normal tools, then save a corrected version under the same name.' : ''), result.failed);
+        return say(result.text + (result.failed && !result.declined ? '\n\nThe site may have changed. Do the task with the normal tools, then save a corrected version under the same name.' : first ? '\n\nThis tool ran for the first time. Check on the page that it did what it should before you rely on it.' : ''), result.failed);
       }))];
   }
   return { base, siteTools };

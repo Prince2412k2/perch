@@ -56,20 +56,22 @@ export function unpack(map: string): Entry[] {
 
 export async function cloneSite(options: {
   page: Sources; pages?: string[]; fetch: Fetcher; signal: AbortSignal; progress?(text: string): void; patience?: number;
+  /** Scripts and styles alone, a few at a time: for a copy made while nobody waits for it. */
+  code?: boolean;
 }): Promise<{ entries: Entry[]; skipped: string[]; sources: number }> {
   const { page, signal } = options;
   const { origin, hostname } = new URL(page.url);
   const main = pathFor(page.url, origin, true);
-  const entries = new Map<string, Entry>([[main, { path: main, text: page.html, type: 'text/html' }]]);
-  const where: string[] = [`${main} <- ${page.url} (as rendered)`];
+  const entries = new Map<string, Entry>(options.code ? [] : [[main, { path: main, text: page.html, type: 'text/html' }]]);
+  const where: string[] = [options.code ? '(only the code of the site; clone_site also copies the page, pictures and fonts)' : `${main} <- ${page.url} (as rendered)`];
   if (page.css) entries.set('/site/_runtime.css', { path: '/site/_runtime.css', text: page.css });
   const skipped: string[] = [];
   const seen = new Set<string>();
-  const queue: { url: string; rank: number; page?: boolean; map?: boolean }[] = [];
+  const queue: { url: string; rank: number; page?: boolean; map?: boolean; of?: string }[] = [];
   let total = page.html.length, sources = 0, done = 0;
   // A few slow servers must not hold up the rest.
   const deadline = Date.now() + (options.patience ?? 25000);
-  const add = (address: string, extra: { page?: boolean; map?: boolean } = {}) => {
+  const add = (address: string, extra: { page?: boolean; map?: boolean; of?: string } = {}) => {
     const url = address.replace(/#.*$/, '');
     if (!/^https?:/.test(url) || seen.has(url) || seen.size >= maxFiles) return;
     const host = new URL(url).hostname;
@@ -97,9 +99,12 @@ export async function cloneSite(options: {
         const files = unpack(new TextDecoder().decode(bytes)).slice(0, maxSources - sources);
         for (const file of files) { entries.set(file.path, file); total += file.text!.length; }
         sources += files.length;
+        const code = item.of && entries.get(item.of);
+        if (code && files.length) code.mapped = true;
         return;
       }
       if (bytes.length > maxFile) throw new Error('too big');
+      if (options.code && !/script|css/.test(type)) return;
       total += bytes.length;
       const path = pathFor(item.url, origin, item.page);
       if (!textual.test(type) && !textName.test(new URL(item.url).pathname)) entries.set(path, { path, bytes, type });
@@ -108,12 +113,12 @@ export async function cloneSite(options: {
         entries.set(path, { path, text, type });
         if (item.page) for (const url of htmlLinks(text, item.url)) add(url);
         const css = /css/.test(type) || /\.css$/i.test(new URL(item.url).pathname);
-        if (css) for (const url of cssLinks(text, item.url)) add(url);
+        if (css && !options.code) for (const url of cssLinks(text, item.url)) add(url);
         const map = css || /script/.test(type) || /\.m?js$/i.test(new URL(item.url).pathname) ? /[#@]\s*sourceMappingURL=([^\s*'"]+)\s*(?:\*\/)?\s*$/.exec(text.slice(-20000))?.[1] : undefined;
         if (map?.startsWith('data:')) {
           const file = await (await fetch(map)).text().catch(() => '');
-          for (const source of unpack(file)) { entries.set(source.path, source); sources++; }
-        } else if (map) add(new URL(map, item.url).href, { map: true });
+          for (const source of unpack(file)) { entries.set(source.path, source); sources++; entries.get(path)!.mapped = true; }
+        } else if (map) add(new URL(map, item.url).href, { map: true, of: path });
       }
       where.push(`${path} <- ${item.url}`);
     } catch (error) {
@@ -124,7 +129,7 @@ export async function cloneSite(options: {
   }
   // Files name further files, so workers wait while others may still add some.
   let working = 0;
-  await Promise.all(Array.from({ length: 24 }, async () => {
+  await Promise.all(Array.from({ length: options.code ? 6 : 24 }, async () => {
     while (queue.length || working) {
       signal.throwIfAborted();
       if (Date.now() > deadline) { for (const item of queue.splice(0)) if (!item.map) skipped.push(`${item.url} (no time left)`); }
@@ -134,6 +139,6 @@ export async function cloneSite(options: {
       await within(21000, take(next), () => undefined).finally(() => { working--; });
     }
   }));
-  entries.set('/site/_index.txt', { path: '/site/_index.txt', text: where.join('\n') });
+  entries.set('/site/_index.txt', { path: '/site/_index.txt', text: [`Copied ${new Date().toISOString()}`, ...where].join('\n') });
   return { entries: [...entries.values()], skipped, sources };
 }

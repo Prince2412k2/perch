@@ -792,7 +792,13 @@ export function createPage(own: () => Element | undefined, framed = false) {
   }
 
   /** Everything needed to copy the page. What the user typed is not part of it. */
-  function sources() {
+  /** With `code` only what the page is built from: no content, no pictures. */
+  function sources({ code }: { code?: boolean } = {}) {
+    if (code) {
+      const assets = [...Array.from(document.scripts, script => script.src), ...Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~=stylesheet],link[rel~=modulepreload],link[rel~=preload][as=script]'), link => link.href),
+        ...(performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter(entry => entry.initiatorType === 'script' || /\.(m?js|css)$/i.test(entry.name.split(/[?#]/)[0]!)).map(entry => entry.name)];
+      return { url: location.href, html: '', css: '', assets: [...new Set(assets.filter(url => /^https?:/.test(url)))] };
+    }
     const copy = document.documentElement.cloneNode(true) as HTMLElement;
     copy.querySelectorAll('any-bot,[data-anybot]').forEach(node => node.remove());
     copy.querySelectorAll('input[value]').forEach(node => { if (node.matches(`${secretField},[type=hidden]`)) node.setAttribute('value', ''); });

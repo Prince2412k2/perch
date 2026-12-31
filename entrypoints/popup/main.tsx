@@ -4,7 +4,7 @@ import { brand } from '../../lib/brand';
 import { Mark } from '../../lib/mark';
 import { checkAddress, codexModels, defaults, firstModel, modelChoices, modelName, openRouterModels, services } from '../../lib/model';
 import '../../lib/providers';
-import { getSettings, saveSettings } from '../../lib/settings';
+import { changeModel, getConnection, saveSettings } from '../../lib/settings';
 import { logDiagnostic } from '../../lib/diagnostics';
 import './style.css';
 
@@ -38,7 +38,7 @@ function Popup() {
   }
   const [visible, reveal] = useState(false);
   useEffect(() => {
-    void Promise.all([getSettings(), browser.storage.session?.get('authError').catch(() => undefined)]).then(([saved, data]) => {
+    void Promise.all([getConnection(), browser.storage.session?.get('authError').catch(() => undefined)]).then(([saved, data]) => {
       if (saved) {
         const choice = saved.provider === 'api' ? saved.via : saved.provider;
         setModel(modelName(saved.provider, saved.model)); setConnected(true); select(choice); setSaved(choice);
@@ -54,17 +54,21 @@ function Popup() {
     if (service) {
       wait(true); report('');
       try {
-        const old = await getSettings();
-        const secret = key.trim() || (old?.provider === 'api' && old.via === provider ? old.secret : '');
-        if (!secret && !service.keyless) return report('Enter your key.');
+        // The saved key stays where it is: this page can use it for another model, but never sees it.
+        const old = await getConnection(), secret = key.trim(), kept = !secret && old?.provider === 'api' && old.via === provider;
+        if (!secret && !kept && !service.keyless) return report('Enter your key.');
         let baseUrl: string | undefined;
         if (service.ownAddress) {
           if (!address.trim() && !service.baseUrl) return report('Enter the server’s address.');
           try { baseUrl = address.trim() ? checkAddress(address) : undefined; } catch (error) { return report((error as Error).message); }
           // A key kept for one address is never sent to another without being typed again.
-          if (secret && !key.trim() && old?.provider === 'api' && old.baseUrl !== baseUrl) return report('Enter the key again for the new address.');
+          if (kept && old.keyed && old.baseUrl !== baseUrl) return report('Enter the key again for the new address.');
         }
-        await saveSettings({ provider: 'api', via: provider, secret, model: name, ...(baseUrl && { baseUrl }) });
+        const next = { provider: 'api' as const, via: provider, model: name, ...(baseUrl && { baseUrl }) };
+        if (!kept || !await changeModel(next, name)) {
+          if (kept && old.keyed) return report('Enter the key again.');
+          await saveSettings({ ...next, secret });
+        }
         setConnected(true); setSaved(provider); setModel(name); setKey('');
         finish();
       } catch { report(`Could not save the provider connection. Reload ${brand} and try again.`); }
@@ -82,19 +86,14 @@ function Popup() {
         return;
       }
       if (provider === 'codex') {
-        const current = await getSettings();
-        if (current?.provider !== 'codex') { setConnected(false); return report('Codex session expired. Connect again.'); }
-        if (current.model !== name) await saveSettings({ ...current, model: name });
+        if (!await changeModel({ provider: 'codex', model: name, expires: 0 }, name)) { setConnected(false); return report('Codex session expired. Connect again.'); }
       } else if (!connected && !manual) {
         const ok = await browser.runtime.sendMessage({ type: 'oauth', model: name });
         if (!ok) return report('Sign-in didn’t complete. Try again or use an API key.');
       } else {
-        const saved = await getSettings();
-        const secret = connected && saved?.provider === 'openrouter' ? saved.secret : key.trim();
-        if (!secret) return report('Enter your OpenRouter key.');
-        if (saved?.provider !== 'openrouter' || saved.secret !== secret || saved.model !== name) {
-          await saveSettings({ provider: 'openrouter', secret, model: name });
-        }
+        const kept = connected && await changeModel({ provider: 'openrouter', model: name }, name);
+        if (!kept && !key.trim()) { setConnected(false); return report('Enter your OpenRouter key.'); }
+        if (!kept) await saveSettings({ provider: 'openrouter', secret: key.trim(), model: name });
       }
       if (manualConnect) await logDiagnostic('auth.finished', { provider, outcome: 'ok' });
       setConnected(true); setSaved(provider); setModel(name); setKey('');

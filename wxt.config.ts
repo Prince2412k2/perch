@@ -7,7 +7,8 @@ const logToken = process.env.ANYBOT_DEV_LOG_TOKEN ?? '';
 export default defineConfig({
   hooks: {
     // The compiler for React and TypeScript. Safari cannot run code in pages, so it goes without.
-    'build:publicAssets': (wxt, files) => { if (wxt.config.browser !== 'safari') files.push({ absoluteSrc: resolve('node_modules/esbuild-wasm/esbuild.wasm'), relativeDest: 'esbuild.wasm' }); },
+    // And the parser that takes a site's bundled code apart.
+    'build:publicAssets': (wxt, files) => { if (wxt.config.browser !== 'safari') files.push({ absoluteSrc: resolve('node_modules/esbuild-wasm/esbuild.wasm'), relativeDest: 'esbuild.wasm' }, { absoluteSrc: resolve('unpack/pkg/unpack.wasm'), relativeDest: 'unpack.wasm' }); },
   },
   manifestVersion: 3,
   vite: ({ command }) => ({

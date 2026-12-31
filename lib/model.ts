@@ -114,6 +114,15 @@ export async function patientFetch(input: RequestInfo | URL, init: RequestInit =
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
+/** Some servers repeat the key when they refuse it. It must not get into the chat that way. */
+export async function withoutKey(secret: string, response: Response): Promise<Response> {
+  if (response.ok || secret.length < 6) return response;
+  const said = await response.text().catch(() => '');
+  const headers = new Headers(response.headers);
+  headers.delete('content-length'); headers.delete('content-encoding');
+  return new Response(said.replaceAll(secret, '[key]'), { status: response.status, statusText: response.statusText, headers });
+}
+
 export function streamWith(access: () => Promise<Access>, onRequest?: () => void, onRetry?: (status: number) => void, patience?: number): StreamFn {
   return async (model, context, options) => {
     onRequest?.();
@@ -121,7 +130,7 @@ export function streamWith(access: () => Promise<Access>, onRequest?: () => void
     const { secret } = await access();
     const request: SimpleStreamOptions = {
       ...options, apiKey: secret || 'none', maxTokens: Math.min(model.maxTokens, 16000), maxRetries: 3,
-      fetch: (input: RequestInfo | URL, init?: RequestInit) => patientFetch(input, { ...init, credentials: !/openrouter\.ai|chatgpt\.com/.test(model.baseUrl) ? 'same-origin' : 'omit' }, patience, onRetry),
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => withoutKey(secret, await patientFetch(input, { ...init, credentials: !/openrouter\.ai|chatgpt\.com/.test(model.baseUrl) ? 'same-origin' : 'omit' }, patience, onRetry)),
       ...(model.api === 'openai-codex-responses' && { transport: 'sse' as const, headers: { ...options?.headers, originator: 'anybot' } }),
     } as SimpleStreamOptions;
     const speak = model.api === 'openai-codex-responses' ? codex : speakers[model.api] ?? completions;

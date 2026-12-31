@@ -1,7 +1,8 @@
 // Turns the model's steps into page actions, whatever is hosting the page.
-import type { PageCommands, Result, Step, Target, Upload } from './page';
+import { clip, type PageCommands, type Result, type Step, type Target, type Upload } from './page';
 import type { Dialog, Seen } from './input';
 import { riskyClick, riskyPress, riskyQuestion, type ApprovalMode, carriesData } from './risk';
+import type { Guard } from './guard';
 
 export type TabInfo = { id: number; title: string; url: string; active: boolean; current: boolean };
 export type Host = {
@@ -36,12 +37,14 @@ export class Declined extends Error { constructor() { super('The user declined t
 /** Allowing code for a task does not allow risky clicks, and the other way round. `setup` always asks. */
 export type AskKind = 'action' | 'code' | 'setup';
 export type Gate = { mode: (kind?: AskKind) => ApprovalMode; ask(title: string, detail: string, signal: AbortSignal, kind?: AskKind): Promise<boolean> };
+/** What the user is told about an address that takes something along. */
+export const outgoing = (url: URL, brings?: { what: string; from?: string }) => `${brings ? `The address holds “${clip(brings.what, 60)}”${brings.from ? `, read on ${brings.from}` : ''}.` : 'The address holds a lot of text.'}\n${clip(url.href, 300)}`;
 export type AgentStep = Step & { confirm?: string };
 
 const quote = (text: string) => JSON.stringify(text);
 const codes: Record<string, string> = { ' ': 'Space', space: 'Space' };
 
-export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) => Promise<Upload>, activity?: (text: string) => void) {
+export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) => Promise<Upload>, activity?: (text: string) => void, guard?: Guard) {
   /** Whether the user has just agreed to the step that the page now asks about once more. */
   let agreed = false;
   const asking = () => { const open = host.input?.dialog(); return open && `The page asks (${open.type === 'beforeunload' ? 'before leaving; unsaved changes would be lost' : open.type}): ${JSON.stringify(open.message)}`; };
@@ -49,10 +52,11 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
     const mode = gate.mode();
     if (mode === 'off' || mode === 'risky' && !risky) return;
     const place = await host.where();
-    if (!await gate.ask(title, [why, place.url].filter(Boolean).join('\n'), signal)) throw new Declined();
+    // What the model gives as its reason is marked as its words: a page may have talked it into them.
+    if (!await gate.ask(title, [why && why === reason ? `It says: ${why}` : why, `On ${new URL(place.url).host}`].filter(Boolean).join('\n'), signal)) throw new Declined();
     agreed = true;
   }
-  let loading = false;
+  let loading = false, reason = '';
   const must = <T extends Result<{}>>(value: T) => { if (value?.error) throw new Error(value.error); return value; };
 
   /** Real pointer input at a place the chat may cover: it lets the pointer pass for that moment. */
@@ -76,7 +80,7 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
       await settle();
       return 'reloaded the page';
     }
-    const why = item.confirm ?? '';
+    const why = reason = item.confirm ?? '';
     if (item.click !== undefined) {
       const at = must(await host.page('target', { target: item.click })) as Target;
       const spot = /^\s*\d+\s*,\s*\d+\s*$/.test(item.click);
@@ -119,7 +123,8 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
       const value = item.to ?? '';
       const at = must(await host.page('target', { target: item.set, fields: true })) as Target;
       if (at.secret) throw new Error('Passwords, card details and login codes are for the user to enter. Ask them to do it.');
-      await allow(!!why, `Set ${quote(at.name || at.kind)} to ${quote(String(value))}`, why, signal);
+      const place = (await host.where()).url, brought = guard?.typed(place, String(value));
+      await allow(!!why || !!brought, `Set ${quote(at.name || at.kind)} to ${quote(String(value))}`, brought ? `“${clip(brought.what, 60)}” was read on ${brought.from}. This would type it into ${new URL(place).host}.` : why, signal);
       const typed = at.hittable && !!host.input && await host.input.ready();
       const result = must(await host.page('set', { ref: at.ref, value, typed }));
       if (result.type) await host.input!.type(String(value));
@@ -160,8 +165,8 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
     if (item.navigate !== undefined) {
       const url = new URL(item.navigate, (await host.where()).url);
       if (!/^https?:$/.test(url.protocol)) throw new Error('Only http and https pages can be opened.');
-      const sends = carriesData((await host.where()).url, url.href);
-      await allow(!!why || sends, `Open ${url.href}`, why || (sends ? 'This address sends information to another site.' : ''), signal);
+      const from = (await host.where()).url, brings = guard?.carried(from, url.href), sends = !!brings || carriesData(from, url.href);
+      await allow(!!why || sends, sends ? `Send information to ${url.host}` : `Open ${url.href}`, sends ? outgoing(url, brings) : why, signal);
       await host.navigate(url.href);
       await settle();
       return `opened ${url.href}`;
