@@ -2,7 +2,7 @@ import { brand } from './brand';
 const limit = 400;
 declare const __ANYBOT_DEV_LOG_TOKEN__: string;
 const events = [
-  'task.started', 'task.finished', 'task.resumed', 'provider.request', 'provider.refresh',
+  'task.started', 'task.finished', 'task.resumed', 'provider.request', 'provider.answered', 'provider.refresh',
   'tool.finished', 'approval.decided', 'workflow.learned',
   'auth.started', 'auth.device_ready', 'auth.finished',
 ] as const;

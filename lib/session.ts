@@ -57,7 +57,7 @@ export function createSession(options: {
   /** Milliseconds without progress before a model request is given up. */
   patience?: number;
   extra?: string; emit(patch: Partial<View>): void; siteChanged(): void;
-  running?(on: boolean): void; log?(event: 'start' | 'request' | 'tool' | 'approval' | 'learned' | 'end', fields?: Record<string, unknown>): void;
+  running?(on: boolean): void; log?(event: 'start' | 'request' | 'answered' | 'tool' | 'approval' | 'learned' | 'end', fields?: Record<string, unknown>): void;
 }) {
   const { host, store } = options;
   const memory = memoryFor(store);
@@ -152,11 +152,12 @@ export function createSession(options: {
     let outcome = 'ok' as 'ok' | 'failed' | 'stopped';
     try {
       const model = await modelFor(active);
+      let asked = Date.now();
       const stream = streamWith(async () => {
         const current = await options.access();
         if (!current) throw new Error('The model provider was disconnected.');
         return current;
-      }, () => options.log?.('request'), status => update({ activity: status === 429 ? 'The model provider is rate limiting. Retrying…' : 'The model provider has a problem. Retrying…' }), options.patience);
+      }, () => { asked = Date.now(); options.log?.('request'); }, status => update({ activity: status === 429 ? 'The model provider is rate limiting. Retrying…' : 'The model provider has a problem. Retrying…' }), options.patience);
       const tools = makeTools({
         host, gate, sites: options.sites, memory, trace, shell: options.shell, files: options.files, build: options.build,
         vision: () => model.input.includes('image'), design: options.design,
@@ -178,9 +179,13 @@ export function createSession(options: {
       const failures = new Map<string, number>();
       /** Set once the task turns out to be design work, which deserves more thought. */
       let careful = false;
+      // Most steps are clicks and reads, where long thinking only adds seconds. More is allowed once things go wrong,
+      // and it then stays: changing back and forth would lose the provider's prompt cache.
+      let stumbles = 0;
+      const thought = () => careful ? 'high' as const : stumbles >= 2 ? 'medium' as const : 'low' as const;
       const current = agent = new Agent({
         initialState: {
-          model, thinkingLevel: model.reasoning ? 'medium' : 'off', tools: await loadout(),
+          model, thinkingLevel: model.reasoning ? 'low' : 'off', tools: await loadout(),
           systemPrompt: instructions + (options.design ? `\n\n${designing}` : '') + (options.extra ? `\n\nAbout this site, from its owner:\n${options.extra}` : ''),
           messages: repair(messages, interrupted),
         },
@@ -188,7 +193,7 @@ export function createSession(options: {
         identity: { attribution: null, client: 'any-bot' } as any,
         transformContext: async list => trimOld(list),
         // The set of learned tools follows the site the agent is on.
-        prepareNextTurnWithContext: async ({ context }) => ({ context: { ...context, tools: await loadout() }, ...(careful && model.reasoning && { thinkingLevel: 'high' as const }) }),
+        prepareNextTurnWithContext: async ({ context }) => ({ context: { ...context, tools: await loadout() }, ...(model.reasoning && { thinkingLevel: thought() }) }),
         prepareRequest: async ({ context }, signal) => {
           const shorter = await compact(context.messages, limit, async transcript => {
             update({ activity: 'Condensing the conversation…' });
@@ -206,6 +211,7 @@ export function createSession(options: {
         },
         afterToolCall: async ({ toolCall, result, isError }) => {
           const call = `${toolCall.name}${JSON.stringify(toolCall.arguments)}`;
+          if (isError) stumbles++;
           const count = isError ? (failures.get(call) ?? 0) + 1 : 0;
           failures.set(call, count);
           if (count < 3) return;
@@ -225,6 +231,7 @@ export function createSession(options: {
           messages = current.state.messages.filter(message => message.role !== 'system');
           resumes = 0;
           if (event.message.role === 'assistant') {
+            options.log?.('answered', { ms: Date.now() - asked });
             const said = event.message.content.map(part => part.type === 'text' ? part.text : '').join('').trim();
             const early = event.message.stopReason === 'stop' && !event.message.content.some(part => part.type === 'toolCall') && unfinished();
             // Both at once: what was being written becomes the message, without a moment in which neither is there.

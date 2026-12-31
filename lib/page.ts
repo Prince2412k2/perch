@@ -124,16 +124,28 @@ export function createPage(own: () => Element | undefined, framed = false) {
   let seenControls = new Map<string, string>();
   let seenText: string[] = [];
   let lastMutation = Date.now();
+  /** When the page last changed, one entry per tenth of a second at most. */
+  let beats: number[] = [];
+  /** The longest wait for quiet: short on a page that was already changing on its own before the action. */
+  let longest = Infinity;
+  /** Loading indicators that say nothing about the last action: there before it, or still there after a full wait. */
+  let standing = new Set<Element>();
+  const stubborn = new WeakSet<Element>();
   /** How the page was just before the current action. */
   let before: { url: string; text: string } | undefined;
   const mark = () => {
     // Acting without having read first: what is here now is still the old state.
     if (!seenText.length && !seenControls.size) remember(controls());
     before = { url: location.href, text: textLines().join('\n') };
+    const now = Date.now();
+    longest = now - lastMutation < 200 && beats.filter(at => now - at < 1000).length >= 4 ? 600 : Infinity;
+    standing = new Set(loaders());
   };
 
   new MutationObserver(records => {
-    if (records.some(record => record.target !== own())) lastMutation = Date.now();
+    if (!records.some(record => record.target !== own())) return;
+    lastMutation = Date.now();
+    if (lastMutation - (beats.at(-1) ?? 0) >= 100) beats = [...beats.slice(-11), lastMutation];
   }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
   function* walk(root: ParentNode): Generator<HTMLElement> {
@@ -276,8 +288,8 @@ export function createPage(own: () => Element | undefined, framed = false) {
   };
   const heading = () => `page: ${clip(squash(document.title), 90)} | ${location.href}`;
 
-  function remember(list: HTMLElement[]) {
-    seenControls = new Map(list.map(el => [refOf(el), lineOf(el)]));
+  function remember(list: HTMLElement[], lines = new Map(list.map(el => [refOf(el), lineOf(el)]))) {
+    seenControls = lines;
     seenText = textLines();
   }
 
@@ -330,14 +342,16 @@ export function createPage(own: () => Element | undefined, framed = false) {
   /** What is different since the last read or the last call to this function. */
   function changes() {
     const all = controls();
-    const fresh = all.filter(el => seenControls.get(refOf(el)) !== lineOf(el));
+    // Describing a control forces layout, so each is described once for both comparing and remembering.
+    const described = new Map(all.map(el => [refOf(el), lineOf(el)]));
+    const fresh = all.filter(el => seenControls.get(refOf(el)) !== described.get(refOf(el)));
     const now = textLines();
     const text = addedLines(seenText, now);
     const gone = addedLines(now, seenText);
     const { lines, left } = listing(fresh, 50);
     const named = new Set(all.map(nameOf));
     const added = clip(text.filter(line => !named.has(line)).map(line => clip(line, 300)).join('\n'), 2500);
-    remember(all);
+    remember(all, described);
     const lost = gone.length ? [`no longer shown (${gone.length} lines):\n${clip(gone.slice(0, 12).map(line => clip(line, 80)).join('\n'), 700)}${gone.length > 12 ? '\n…' : ''}`] : [];
     return [heading(), ...(added ? [`new text:\n${added}`] : []), ...(lines.length ? [`new or changed controls:\n${lines.join('\n')}`] : []),
       ...(left ? [`(+${left} more: read with find)`] : []), ...lost, ...(added || lines.length || lost.length ? [] : ['(nothing changed on the page)'])].join('\n');
@@ -595,21 +609,25 @@ export function createPage(own: () => Element | undefined, framed = false) {
     el.dispatchEvent(new KeyboardEvent('keyup', init));
   }
 
-  const busy = () => Array.from(document.querySelectorAll<HTMLElement>('[aria-busy=true],[role=progressbar],progress:not([value])')).some(el => visible(el) && inView(el));
+  /** A bar with a known value is a meter or a rating as often as a loader, so only open-ended ones count. */
+  const loaders = () => Array.from(document.querySelectorAll<HTMLElement>('[aria-busy=true],[role=progressbar]:not([aria-valuenow]),progress:not([value])')).filter(el => visible(el) && inView(el));
+  const busy = () => loaders().some(el => !standing.has(el) && !stubborn.has(el));
 
   /** Waits until the page has reacted. Returns false when it still seems to be loading. */
   async function settle({ quiet = 200, max = 2500 }: { quiet?: number; max?: number } = {}): Promise<boolean> {
-    const deadline = Date.now() + max;
+    const deadline = Date.now() + Math.min(max, longest);
     const loading = Date.now() + 8000;
     while (document.readyState === 'loading' && Date.now() < loading) await sleep(50);
     await sleep(60);
     while (Date.now() < deadline && Date.now() - lastMutation < quiet) await sleep(50);
     // Apps change the address first and swap the content when the data arrives. Until then the old view is still showing.
     const stale = () => !!before && before.url !== location.href && before.text === textLines().join('\n');
-    const patience = Date.now() + 5000;
+    // A caller that asks for a short wait gets one here too.
+    const patience = Date.now() + (max < 2500 ? max : 5000);
     let waited = false;
     while (Date.now() < patience && (stale() || busy())) { waited = true; await sleep(120); }
     const done = !stale() && !busy();
+    if (!done && max >= 2500) for (const el of loaders()) stubborn.add(el);
     while (waited && Date.now() < patience + 1000 && Date.now() - lastMutation < quiet) await sleep(50);
     before = undefined;
     return done;

@@ -350,7 +350,7 @@ async travel(by) {
     },
     log(event, fields = {}) {
       if (event === 'start') task = crypto.randomUUID().slice(0, 8);
-      const names = { start: 'task.started', request: 'provider.request', tool: 'tool.finished', approval: 'approval.decided', learned: 'workflow.learned', end: 'task.finished' } as const;
+      const names = { start: 'task.started', request: 'provider.request', answered: 'provider.answered', tool: 'tool.finished', approval: 'approval.decided', learned: 'workflow.learned', end: 'task.finished' } as const;
       void logDiagnostic(names[event], { task, ...fields });
     },
   });
