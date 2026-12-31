@@ -38,6 +38,21 @@ export function mount(surface: Surface) {
   for (const name of ['keydown', 'keyup', 'keypress', 'input', 'beforeinput', 'paste', 'copy', 'cut', 'submit', 'focusin', 'focusout', 'wheel', 'dragenter', 'dragover', 'dragleave', 'drop']) {
     root.addEventListener(name, event => event.stopPropagation());
   }
+  // Some sites (ChatGPT is one) hear every key before it arrives and pull the cursor into their own box.
+  // So what is typed in the chat is held at the window, before the site hears it, and handed on inside the chat.
+  const shield = (event: KeyboardEvent | ClipboardEvent) => {
+    const inner = event.target === host && root.activeElement;
+    if (!inner) return;
+    event.stopImmediatePropagation();
+    const base = { bubbles: true, cancelable: true, composed: false };
+    const copy = event instanceof KeyboardEvent
+      ? new KeyboardEvent(event.type, { ...base, key: event.key, code: event.code, location: event.location, repeat: event.repeat, isComposing: event.isComposing,
+        ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey })
+      : new ClipboardEvent(event.type, { ...base, clipboardData: event.clipboardData });
+    if (!inner.dispatchEvent(copy)) event.preventDefault();
+  };
+  const shielded = ['keydown', 'keypress', 'keyup', 'paste'] as const;
+  for (const name of shielded) addEventListener(name, shield, true);
   const preview = (rule: string) => surface.changes.update(rule
     ? [...saved, { id: 'preview', name: '', css: rule, inserts: [], path: '/', on: true, at: 0 }] : saved);
   const start = (next?: PageTool) => { tool = next; mode = undefined; hidden = false; redraw(); };
@@ -117,6 +132,6 @@ export function mount(surface: Surface) {
       if (command === 'frame') await new Promise(rest => setTimeout(rest, 130));
       return done;
     },
-    remove() { keeper.disconnect(); clearTimeout(shy); removeEventListener('pointerdown', pressed, true); render(null, root); host.remove(); },
+    remove() { keeper.disconnect(); clearTimeout(shy); for (const name of shielded) removeEventListener(name, shield, true); removeEventListener('pointerdown', pressed, true); render(null, root); host.remove(); },
   };
 }

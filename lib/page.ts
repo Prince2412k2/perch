@@ -312,6 +312,14 @@ export function createPage(own: () => Element | undefined, framed = false) {
       const end = offset + part.length;
       return `${heading()}\n${part || '(no text)'}${end < all.length ? `\n(+${all.length - end} more characters: offset ${end}, or use find)` : ''}`;
     }
+    if (what === 'outline') {
+      const all = controls();
+      const { lines, left } = listing(all, 40);
+      remember(all);
+      const titles = Array.from(document.querySelectorAll<HTMLElement>('h1,h2,h3')).filter(visible).slice(0, 12).map(el => `# ${clip(squash(el.innerText), 90)}`);
+      const words = (document.querySelector<HTMLElement>('main,[role=main],article') ?? document.body)?.innerText ?? '';
+      return [heading(), ...titles, ...lines, ...(left ? [`(+${left} more controls: use read with find)`] : []), 'text, its start:', clip(squash(words), 1500)].join('\n');
+    }
     const all = controls();
     const list = query ? all.filter(el => {
       const row = el.closest<HTMLElement>('tr,li,[role=row],[role=listitem],article');
@@ -384,6 +392,9 @@ export function createPage(own: () => Element | undefined, framed = false) {
     let inner = matches.filter(el => !matches.some(other => other !== el && el.contains(other)));
     // Of several, the one a person sees counts: not the original under a view of ours, nor a copy for screen readers.
     for (const hidden of inner.length > 1 ? [underOurs, tiny] : []) { const seen = inner.filter(el => !hidden(el)); if (seen.length) inner = seen; }
+    // A page often links to one place several times. Those are not a choice the model has to come back for.
+    const places = new Set(inner.map(el => el.localName === 'a' ? (el as HTMLAnchorElement).href.replace(/#.*$/, '') : ''));
+    if (inner.length > 1 && places.size === 1 && !places.has('') && !inner.some(el => (el as HTMLAnchorElement).getAttribute('href')?.startsWith('#'))) inner = [inner.find(inView) ?? inner[0]!];
     if (inner.length === 1) return { el: inner[0] };
     if (inner.length) return { error: `${inner.length} controls match "${target}". Use a reference:\n${inner.slice(0, 8).map(lineOf).join('\n')}` };
     // Saying what is there saves the model a separate look.

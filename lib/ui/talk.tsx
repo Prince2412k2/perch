@@ -2,12 +2,15 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Line } from '../session';
 import { Icon } from './art';
-import { beats, brief } from './beats';
-import { Markdown } from './markdown';
+import { beats } from './beats';
+import { plain } from './plain';
 import { Thumb } from './pictures';
 
+/** The words as they are; only full addresses become links. */
+const Words = ({ text }: { text: string }) => <p>{plain(text).split(/(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g).map((part, i) => i % 2 ? <a href={part} target="_blank" rel="noopener noreferrer">{part}</a> : part)}</p>;
+
 /** `live` while it is still being written. What was there before the chat was opened appears at once. */
-export function Talk({ text, live, fresh, latest, said }: { text: string; live?: boolean; fresh: boolean; latest: boolean; said(): void }) {
+export function Talk({ text, live, fresh, said }: { text: string; live?: boolean; fresh: boolean; said(): void }) {
   const all = beats(text);
   // The last paragraph is held back until it is whole, unless that takes long.
   const ready = live && (all.at(-1)?.length ?? 0) < 220 ? all.length - 1 : all.length;
@@ -22,12 +25,12 @@ export function Talk({ text, live, fresh, latest, said }: { text: string; live?:
     return () => clearTimeout(timer);
   }, [count, ready]);
   const shown = all.slice(0, Math.max(count, 0));
-  return <>{shown.map((part, i) => <article key={i} class={`row them text${latest && i === all.length - 1 && !live && brief(part) ? ' loud' : ''}`}><Markdown text={part}/></article>)}</>;
+  return <>{shown.map((part, i) => <article key={i} class="row them text"><Words text={part}/></article>)}</>;
 }
 
 function Step({ line }: { line: Line }) {
   return <details class={`step tool ${line.state}`}>
-    <summary>{line.state === 'running' ? <i class="pulse"/> : <Icon name={line.state === 'failed' ? 'close' : 'check'}/>}<span>{line.title}</span>{line.state === 'failed' && <em class="sr">failed</em>}</summary>
+    <summary>{line.state === 'running' ? <i class="pulse"/> : <Icon name={line.state === 'failed' ? 'close' : 'check'}/>}<span>{line.title}</span>{line.state === 'failed' && <em class="sr">failed</em>}{line.ms !== undefined && <small class="took">{(line.ms / 1000).toFixed(1)} s</small>}</summary>
     {!!line.images?.length && <div class="shots">{line.images.map((data, i) => <Thumb key={i} data={data}/>)}</div>}
     {line.text && <pre>{line.text}</pre>}
   </details>;
@@ -43,8 +46,10 @@ export function Status({ text }: { text: string }) {
 /** Everything done between two messages, in one line. While it is going on, the line says what is happening. */
 export function Steps({ lines, now }: { lines: Line[]; now?: string }) {
   const last = lines.at(-1)!;
+  const failed = lines.filter(line => line.state === 'failed').length;
+  const done = lines.length > 1 ? `${lines.length} steps · ${failed ? `${failed} failed` : last.title}` : last.title;
   return <details class="row steps">
-    <summary>{now ? <Status text={now}/> : <><Icon name={last.state === 'failed' ? 'close' : 'check'}/><span>{lines.length > 1 ? `${lines.length} steps` : last.title}</span>{last.state === 'failed' && <em class="sr">failed</em>}</>}</summary>
+    <summary>{now ? <><Status text={now}/>{lines.length > 1 && <small class="took">step {lines.length}</small>}</> : <><Icon name={last.state === 'failed' ? 'close' : 'check'}/><span>{done}</span>{last.state === 'failed' && <em class="sr">failed</em>}</>}</summary>
     <div class="all-steps">{lines.map(line => <Step key={line.id} line={line}/>)}</div>
   </details>;
 }

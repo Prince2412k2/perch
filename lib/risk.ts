@@ -8,6 +8,13 @@ const money = /[$€£¥₹]\s?\d|\d\s?[$€£¥₹]/;
 export const riskyQuestion = (text: string) => strong.test(text) || money.test(text);
 const movement = /^(enter|escape|tab|space|arrow\w+|page(up|down)|home|end)$/i;
 
+/** An address on another site with a long query, fragment or path piece could carry off what was just read. */
+export function carriesData(from: string, to: string) {
+  const here = new URL(from), there = new URL(to, from);
+  if (here.hostname === there.hostname) return false;
+  return (there.search + there.hash).length > 80 || there.pathname.split('/').some(piece => piece.length > 100) || there.hostname.length > 60 || !!there.username;
+}
+
 export function riskyClick(control: { name: string; kind: string }) {
   const name = control.name.trim();
   // A link that merely mentions a word ("How to delete a file") navigates; one that starts with it acts.

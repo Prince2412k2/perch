@@ -8,6 +8,7 @@ import { cloneSite, type Sources } from './clone';
 import { tidy, type Entry, type Workspace } from './files';
 import { encode } from './picture';
 import { redact } from './input';
+import { carriesData } from './risk';
 import { addedLines, type Upload } from './page';
 import { kitFiles, kitTypes } from './kit';
 import { lasting } from './compact';
@@ -18,7 +19,7 @@ import { criticRequest, drive, look, verdictOf, type Flow, type Verdict } from '
 
 export type Sites = { get(origin: string): Promise<Change[]>; set(origin: string, changes: Change[]): Promise<void>;
   builds?: { get(id: string): Promise<StoredBuild | undefined>; set(id: string, build: StoredBuild | undefined): Promise<void> } };
-export type Trace = { steps: string[]; origin: string; declined: boolean; learned: boolean; usedTool: boolean;
+export type Trace = { steps: string[]; failed: string[]; origin: string; declined: boolean; learned: boolean; usedTool: boolean;
   /** Where a visible change stands: `due` until it was reviewed, `revise` when the reviewer was not content. */
   review?: 'due' | 'revise' | 'done'; reviews: number; points: string; reviewing?: string;
   /** The change whose last version could not be applied. */
@@ -218,7 +219,11 @@ export function makeTools(options: Options) {
       object({ steps: { type: 'array', minItems: 1, items: stepSchema } }, ['steps']),
       async (args: { steps: AgentStep[] }, signal) => {
         const result = await driver.act(args.steps, signal);
-        for (const line of result.text.split('\n\n')[0]!.split('\n')) if (!line.includes('FAILED')) await note(line.replace(/^\d+\. /, ''));
+        for (const line of result.text.split('\n\n')[0]!.split('\n')) {
+          if (!line.includes('FAILED')) await note(line.replace(/^\d+\. /, ''));
+          // The first line of the failure is enough; what follows lists what the page holds.
+          else trace.failed.push(line.replace(/^\d+\. FAILED: /, '').slice(0, 100));
+        }
         if (result.declined) trace.declined = true;
         return say(result.text, result.failed);
       }),
@@ -320,7 +325,7 @@ export function makeTools(options: Options) {
           const brief = await files.read(place, `${modFolder(change.name)}/brief.md`);
           await files.remove(place, modFolder(change.name)); await files.write(place, [...toFiles(change), ...(brief ? [brief] : [])]);
         }
-        if (options.design && (big || next.css.length > 900)) { trace.review = 'due'; trace.reviewing = change.name; }
+        if (options.design && hasCode(change) && (big || next.css.length > 900)) { trace.review = 'due'; trace.reviewing = change.name; }
         if (trace.broken && slug(trace.broken) === slug(change.name)) trace.broken = undefined;
         options.changed();
         const counts = change.inserts.length ? await host.page('matches', { selectors: change.inserts.map(insert => insert.selector) }) : [];
@@ -465,18 +470,33 @@ export function makeTools(options: Options) {
     }));
   if (host.tabs) {
     const tabs = host.tabs;
+    /** Tabs that are the agent's to use: where it started and the ones it opened. The rest are the user's. */
+    const mine = new Set<number>();
+    const mayOpen = async (title: string, detail: string, signal: AbortSignal) => { if (gate.mode() !== 'off' && !await gate.ask(title, detail, signal)) throw new Declined(); };
     base.push(define('tabs', 'Tabs', 'Work with other browser tabs. Stay in the user’s tab and use navigate there; open or use another tab only when the user asks for it, or when leaving this page would lose something they still need. list shows them; open opens a URL and makes it the current tab (background=true keeps the user where they are); use makes another tab current; close closes one.',
       object({ action: { type: 'string', enum: ['list', 'open', 'use', 'close'] }, url: text, tab: { type: 'integer' }, background: { type: 'boolean' } }, ['action']),
-      async (args: { action: string; url?: string; tab?: number; background?: boolean }) => {
+      async (args: { action: string; url?: string; tab?: number; background?: boolean }, signal) => {
         if (args.action === 'list') return say((await tabs.list()).map(tab => `${tab.id}${tab.current ? ' (current)' : ''} ${tab.title} | ${tab.url}`).join('\n'));
         if (args.action === 'open') {
           if (!args.url || !/^https?:\/\//.test(args.url)) return say('Give a full http(s) URL.', true);
+          const from = (await host.where()).url;
+          if (carriesData(from, args.url)) await mayOpen(`Open ${args.url}`, 'This address sends information to another site.', signal);
+          const here = (await tabs.list()).find(tab => tab.current);
+          if (here) mine.add(here.id);
           const id = await tabs.open(args.url, !!args.background);
+          mine.add(id);
           await host.loaded();
           await host.page('settle', {});
           return say(`Opened tab ${id}, now current.\n${await host.page('read', {})}`);
         }
         if (args.tab === undefined) return say('Give the tab id from list.', true);
+        const open = await tabs.list();
+        const here = open.find(tab => tab.current), there = open.find(tab => tab.id === args.tab);
+        if (here) mine.add(here.id);
+        if (there && !mine.has(there.id)) {
+          await mayOpen(args.action === 'close' ? 'Close one of your tabs' : 'Use another of your tabs', `${there.title}\n${there.url}`, signal);
+          mine.add(there.id);
+        }
         if (args.action === 'close') { await tabs.close(args.tab); return say('Closed.'); }
         await tabs.use(args.tab, !args.background);
         return say(`Tab ${args.tab} is current.\n${await host.page('read', {})}`);

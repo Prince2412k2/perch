@@ -69,6 +69,11 @@ svg.i { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
 .edge.top { inset: 0 40px auto; height: 7px; cursor: ns-resize; }
 .edge.side { inset: 40px auto 40px 0; width: 7px; cursor: ew-resize; }
 .left .edge.side { left: auto; right: 0; }
+/* The corner that is free to move changes both at once. A triangle, so that the button beside it stays clickable. */
+/* A ring that follows the rounded corner: that is where the pointer goes, and the button inside stays clickable. */
+.edge.corner { top: 0; left: 0; z-index: 5; width: 30px; height: 30px; cursor: nwse-resize; clip-path: path('M0 30V26A26 26 0 0 1 26 0H30V9H26A17 17 0 0 0 9 26V30Z'); }
+.left .edge.corner { left: auto; right: 0; cursor: nesw-resize; clip-path: path('M30 30V26A26 26 0 0 0 4 0H0V9H4A17 17 0 0 1 21 26V30Z'); }
+.edge.corner:hover { background: #1b1a1933; }
 .in { display: flex; flex-direction: column; padding-top: calc(var(--head) * var(--u)); }
 .log {
   flex: 1; min-height: 0; overflow: hidden auto; padding: 13px 15px 11px; overscroll-behavior: contain; scrollbar-width: none;
@@ -252,9 +257,9 @@ tr:last-child td { border-bottom: 0; }
 .tune .actions .yes { flex: 1.6; background: var(--ink); color: var(--white); }
 .tune .actions button:disabled { opacity: .4; cursor: default; }
 
-/* A short answer is said out loud, and steps back once something else is said. */
-.them.text { transition: font-size .45s cubic-bezier(.3, 1.2, .4, 1); transform-origin: 0 100%; }
-.them.loud { font-size: 1.24em; line-height: 1.26; font-weight: 600; letter-spacing: -.012em; text-wrap: balance; }
+/* Every answer is the same size, long or short. */
+.them p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.took { flex: none; margin-left: auto; padding-left: 8px; font-size: .92em; opacity: .6; font-variant-numeric: tabular-nums; }
 .clock { flex: none; font-variant-numeric: tabular-nums; }
 .all-steps { display: grid; gap: 3px; margin: 5px 0 2px 6px; padding-left: 11px; border-left: 2px solid #1b1a1926; }
 .all-steps .step { font-size: 1em; min-width: 0; }
@@ -310,3 +315,16 @@ tr:last-child td { border-bottom: 0; }
 @keyframes ring { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.25); } }
 @keyframes appear { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .glow, .dot { animation: none; } .hand { transition: none; } .ring { display: none; } }
+
+/* The history graph. Rows keep one height so that the strokes meet. */
+.versions { list-style: none; margin: 4px 0; padding: 0; }
+.versions li { display: flex; align-items: center; gap: 8px; height: 40px; }
+.versions svg { flex: none; overflow: visible; }
+.versions path { fill: none; stroke: var(--ink); stroke-width: 2; opacity: .35; }
+.versions circle { fill: var(--white); stroke: var(--ink); stroke-width: 2; }
+.versions .current circle { fill: var(--ink); }
+.versions div { flex: 1; min-width: 0; line-height: 1.25; }
+.versions span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: .92em; }
+.versions small { font-size: .84em; color: #5d5953; }
+.versions button { flex: none; min-height: 26px; padding: 0 9px; border-radius: 12px; font-size: .86em; background: var(--veil); }
+.versions em { flex: none; padding-right: 9px; font-size: .86em; font-style: normal; font-weight: 700; }

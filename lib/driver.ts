@@ -1,7 +1,7 @@
 // Turns the model's steps into page actions, whatever is hosting the page.
 import type { PageCommands, Result, Step, Target, Upload } from './page';
 import type { Dialog, Seen } from './input';
-import { riskyClick, riskyPress, riskyQuestion, type ApprovalMode } from './risk';
+import { riskyClick, riskyPress, riskyQuestion, type ApprovalMode, carriesData } from './risk';
 
 export type TabInfo = { id: number; title: string; url: string; active: boolean; current: boolean };
 export type Host = {
@@ -160,7 +160,8 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
     if (item.navigate !== undefined) {
       const url = new URL(item.navigate, (await host.where()).url);
       if (!/^https?:$/.test(url.protocol)) throw new Error('Only http and https pages can be opened.');
-      await allow(!!why, `Open ${url.href}`, why, signal);
+      const sends = carriesData((await host.where()).url, url.href);
+      await allow(!!why || sends, `Open ${url.href}`, why || (sends ? 'This address sends information to another site.' : ''), signal);
       await host.navigate(url.href);
       await settle();
       return `opened ${url.href}`;

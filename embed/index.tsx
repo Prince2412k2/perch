@@ -1,5 +1,6 @@
 // The same agent for a site owner to put on their own site with one script tag. It runs in the visitor's page.
 import type { Host } from '../lib/driver';
+import { versioned } from '../lib/history';
 import { kv, uid } from '../lib/kv';
 import { defaults, modelChoices, type Access } from '../lib/model';
 import { createPage } from '../lib/page';
@@ -87,26 +88,30 @@ export async function init(options: Options = {}) {
     async travel(by) { if (by === 'back') history.back(); else history.forward(); await new Promise(done => setTimeout(done, 1500)); },
     loaded: () => new Promise(done => setTimeout(done, 150)),
   };
-  const sites = {
-    get: async () => await kv.get<Change[]>(storeKey) ?? [],
+  const sites = versioned({
+    get: async (_origin?: string) => await kv.get<Change[]>(storeKey) ?? [],
     async set(_origin: string, next: Change[]) { await kv.set(storeKey, next); ui.changes(next); },
-  };
-  const showSite = async () => ui.site({ origin: location.origin, changes: await sites.get(), tools: (await session.memory.load(location.origin)).tools });
+  }, kv);
+  const save = (next: Change[]) => sites.set(location.origin, next);
+  const showSite = async () => { const learned = await session.memory.load(location.origin);
+    ui.site({ origin: location.origin, changes: await sites.get(), tools: learned.tools, learned: learned.runs, versions: await sites.rows(location.origin) }); };
   async function send(message: UiCommand) {
-    if (message.type === 'models') return void modelChoices('openrouter').then(ui.models, () => ui.models([]));
+    if (message.type === 'models') return void modelChoices({ provider: 'openrouter' }).then(ui.models, () => ui.models([]));
     if (message.type === 'model') { await kv.set('model', message.id.trim()); return session.account(await access()); }
     if (message.type === 'clear-files') return;
     if (message.type === 'forget-tool') await session.memory.forget(location.origin, message.id);
-    else if (message.type === 'toggle-all') await sites.set('', togglePaused(await sites.get()));
-    else if (message.type === 'remove-change') await sites.set('', (await sites.get()).filter(item => item.id !== message.id));
-    else if (message.type === 'toggle-change') await sites.set('', (await sites.get()).map(item => item.id === message.id ? { ...item, on: !item.on } : item));
+    else if (message.type === 'forget-learned') await session.memory.clear(location.origin, message.id ? Number(message.id) : undefined);
+    else if (message.type === 'restore') await sites.restore(location.origin, message.id);
+    else if (message.type === 'toggle-all') await save(togglePaused(await sites.get()));
+    else if (message.type === 'remove-change') await save((await sites.get()).filter(item => item.id !== message.id));
+    else if (message.type === 'toggle-change') await save((await sites.get()).map(item => item.id === message.id ? { ...item, on: !item.on } : item));
     else return session.command(message as Command);
     await showSite();
   }
   const ui = mount({
     changes, name: options.name, send: message => void send(message), connect: () => void signIn(),
     attach: items => void session.command({ type: 'ui', patch: { attachments: [...session.view().attachments, ...items].slice(-12), panel: { ...session.view().panel, open: true } } }),
-    keep: change => void sites.get().then(async list => { await sites.set('', [...list, change]); await showSite(); }),
+    keep: change => void sites.get().then(async list => { await save([...list, change]); await showSite(); }),
   });
   const page = createPage(() => ui.host);
   const session = createSession({

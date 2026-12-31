@@ -4,12 +4,14 @@ import { refreshCodex, type CodexSettings } from '../lib/device';
 import { logDiagnostic } from '../lib/diagnostics';
 import type { Host } from '../lib/driver';
 import { builder } from '../lib/build';
+import { versioned } from '../lib/history';
 import { bundled } from '../lib/bundled';
 import { workspace } from '../lib/files';
-import { bundle, hasCode, nothing, present } from '../lib/mods';
+import { bundle, hasCode, modFolder, nothing, present } from '../lib/mods';
 import { realInput } from '../lib/input';
 import { kv, within } from '../lib/kv';
 import { modelChoices, modelName, type Access } from '../lib/model';
+import '../lib/providers';
 import { signIn } from '../lib/oauth';
 import { createSession, type Attachment, type Command, type View } from '../lib/session';
 import { getSettings, replaceCredentials, saveSettings, settingsChanged } from '../lib/settings';
@@ -302,11 +304,11 @@ async travel(by) {
     },
   };
 
-  const sites = {
+  const stored = {
     builds,
     get: async (origin: string) => ((await browser.storage.local.get(siteKey(origin)))[siteKey(origin)] ?? []) as Change[],
     async set(origin: string, changes: Change[]) {
-      const old = await sites.get(origin);
+      const old = await stored.get(origin);
       await browser.storage.local.set({ [siteKey(origin)]: changes });
       if (!old.some(hasCode) && !changes.some(hasCode) || !await codeReady()) return;
       await register(origin, changes);
@@ -316,6 +318,16 @@ async travel(by) {
       }
     },
   };
+
+  const sites = versioned(stored, kv);
+  /** The files that mirror the changes are written again from what is now saved; the design brief stays. */
+  async function restore(origin: string, id: string) {
+    for (const name of await sites.restore(origin, id)) {
+      const brief = await files.read(origin, `${modFolder(name)}/brief.md`);
+      await files.remove(origin, modFolder(name));
+      if (brief) await files.write(origin, [brief]);
+    }
+  }
 
   async function access(): Promise<Access | undefined> {
     const settings = await getSettings();
@@ -329,7 +341,9 @@ async travel(by) {
 
   const post = (port: Port, message: object) => { try { port.postMessage(message); } catch { ports.delete(port); } };
   const showSite = async (port: Port, origin: string) => {
-    if (origin) post(port, { site: { origin, changes: await sites.get(origin), tools: (await session.memory.load(origin)).tools, files: await files.stats(origin).catch(() => undefined) } });
+    if (!origin) return;
+    const learned = await session.memory.load(origin);
+    post(port, { site: { origin, changes: await sites.get(origin), tools: learned.tools, learned: learned.runs, versions: await sites.rows(origin), files: await files.stats(origin).catch(() => undefined) } });
   };
   const session = createSession({
     id: 'main', host, store: kv, sites, access, files,
@@ -371,6 +385,8 @@ async travel(by) {
   async function siteCommand(origin: string, command: SiteCommand) {
     if (command.type === 'clear-files') { await files.remove(origin, '/site'); await files.remove(origin, '/libs'); }
     else if (command.type === 'forget-tool') await session.memory.forget(origin, command.id);
+    else if (command.type === 'forget-learned') await session.memory.clear(origin, command.id ? Number(command.id) : undefined);
+    else if (command.type === 'restore') await restore(origin, command.id);
     else {
       const changes = await sites.get(origin);
       if (command.type === 'remove-change') await builds.set(command.id, undefined);
@@ -411,7 +427,7 @@ async travel(by) {
       if (message.type === 'connect') return void browser.tabs.create({ url: browser.runtime.getURL('/popup.html') + '?page' });
       if (message.type === 'models') {
         const settings = await getSettings();
-        return void (settings && modelChoices(settings.provider).then(models => post(port, { models }), () => post(port, { models: [] })));
+        return void (settings && modelChoices(settings).then(models => post(port, { models }), () => post(port, { models: [] })));
       }
       if (message.type === 'model') {
         const settings = await getSettings();
@@ -429,7 +445,7 @@ async travel(by) {
         await sites.set(info.origin, [...await sites.get(info.origin), message.change]);
         return void showSite(port, info.origin);
       }
-      if (message.type === 'toggle-change' || message.type === 'toggle-all' || message.type === 'remove-change' || message.type === 'forget-tool' || message.type === 'clear-files') return siteCommand(info.origin, message);
+      if (message.type === 'toggle-change' || message.type === 'toggle-all' || message.type === 'remove-change' || message.type === 'forget-tool' || message.type === 'clear-files' || message.type === 'restore' || message.type === 'forget-learned') return siteCommand(info.origin, message);
       if (message.type === 'send' && session.view().status !== 'running') {
         const from = info.tab ?? (await activeTab())?.id;
         if (from !== undefined) setCurrent(from);

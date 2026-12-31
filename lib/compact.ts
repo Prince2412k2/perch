@@ -17,6 +17,10 @@ export function trimOld(messages: AgentMessage[], keep = 10): AgentMessage[] {
   const cut = Math.max(0, Math.floor((during.length - keep) / keep) * keep);
   const old = new Set([...results.filter(i => i < lastUser), ...during.slice(0, cut)]);
   return messages.map((message, i) => {
+    // What the page looked like for an earlier request is stale; the request itself stays.
+    if (i < lastUser && message.role === 'user' && Array.isArray(message.content) && message.content.some(part => part.type === 'text' && part.text.includes('<page_now>'))) {
+      return { ...message, content: message.content.map(part => part.type === 'text' ? { ...part, text: part.text.replace(/<page_now>[\s\S]*<\/page_now>\n?/, '').replace(/<learned_here>[\s\S]*?<\/learned_here>\n?/, '') } : part) };
+    }
     if (!old.has(i) || message.role !== 'toolResult') return message;
     const kept = message.content.filter(part => part.type === 'text' && part.text.startsWith(lasting)), rest = message.content.filter(part => !kept.includes(part));
     const text = rest.map(part => part.type === 'text' ? part.text : '[image]').join('\n');

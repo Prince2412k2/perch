@@ -8,7 +8,6 @@ export type Side = 'left' | 'right';
 export type Place = { kind: Kind; side: Side; x: number; y: number; w: number; h: number };
 export type Body = ReturnType<typeof createBody>;
 
-const lerp = (from: number, to: number, part: number) => from + (to - from) * clamp(part);
 export const ball = 60;
 /** The chat's size until someone changes it, at which its text is as large as on most sites. */
 export const usual = { w: 340, h: 520 };
@@ -20,12 +19,10 @@ const springs: Record<Name, [number, number]> = {
   x: [170, 0.74], y: [170, 0.74], w: [150, 0.8], h: [215, 0.78], r: [170, 1], fx: [190, 0.72], fy: [190, 0.66], fw: [190, 0.62],
 };
 
-/** Text is a little smaller in a small chat and larger in a big one, without steps in between. */
-export function typeScale(w: number, h: number) {
-  const wide = w < usual.w ? lerp(0.94, 1, (w - least.w) / (usual.w - least.w)) : lerp(1, 1.2, (w - usual.w) / 520);
-  const size = Math.min(wide, lerp(1, 1.2, (h - usual.h) / 340));
+/** One text size whatever the size of the chat. */
+export function typeScale() {
   // Phones are held closer and tapped with a thumb.
-  return matchMedia('(pointer: coarse)').matches ? Math.max(1.14, size) : size;
+  return matchMedia('(pointer: coarse)').matches ? 1.14 : 1;
 }
 
 /** `free` is false in the side panel, which the browser sizes. `moved` hears how fast it goes, in pixels a second. */
@@ -41,7 +38,7 @@ export function createBody(shell: HTMLElement, free: boolean, moved: (vx: number
   /** Where the face goes and how round the body is depends on the mood, which the styles know. */
   function aim() {
     const style = getComputedStyle(shell), read = (name: string) => parseFloat(style.getPropertyValue(name)) || 0;
-    const size = kind === 'open' ? typeScale(goal.w, goal.h) : 1;
+    const size = kind === 'open' ? typeScale() : 1;
     goal.r = kind === 'open' ? read('--round') : kind === 'tool' ? 26 : ball / 2;
     goal.fw = kind === 'open' ? read('--face') * size : kind === 'ball' ? 49 : 44;
     goal.fy = kind === 'open' ? read('--face-y') * size : goal.h / 2;
@@ -52,7 +49,7 @@ export function createBody(shell: HTMLElement, free: boolean, moved: (vx: number
     const set = (name: string, value: string) => shell.style.setProperty(name, value);
     set('--fx', `${now.fx.toFixed(1)}px`); set('--fy', `${now.fy.toFixed(1)}px`); set('--fw', `${now.fw.toFixed(1)}px`);
     const inside = laid ?? now;
-    set('--u', (Math.round(typeScale(inside.w, inside.h) * 250) / 250).toFixed(3));
+    set('--u', (Math.round(typeScale() * 250) / 250).toFixed(3));
     if (!free) return;
     set(side, `${now.x.toFixed(1)}px`); set(side === 'left' ? 'right' : 'left', 'auto'); set('bottom', `${now.y.toFixed(1)}px`);
     set('width', `${Math.max(40, now.w).toFixed(1)}px`); set('height', `${Math.max(40, now.h).toFixed(1)}px`);

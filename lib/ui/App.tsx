@@ -3,6 +3,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { brand } from '../brand';
 import type { SiteTool } from '../learn';
 import { modelLabel, type ModelChoice } from '../labels';
+import type { Row } from '../history';
+import type { Run } from '../learn';
+import { Versions } from './Versions';
 import type { Command, Line, Panel, View } from '../session';
 import { paused, type Change } from '../site';
 import type { FileStats } from '../files';
@@ -13,8 +16,8 @@ import { ball, createBody, createThrow, least, usual, type Body, type Kind } fro
 import { imagesIn, shrink, Thumb } from './pictures';
 import { Status, Steps, Talk, turns } from './talk';
 
-export type Site = { origin: string; changes: Change[]; tools: SiteTool[]; files?: FileStats };
-export type SiteCommand = { type: 'toggle-change' | 'toggle-all' | 'remove-change' | 'forget-tool' | 'clear-files'; id: string };
+export type Site = { origin: string; changes: Change[]; tools: SiteTool[]; files?: FileStats; versions?: Row[]; learned?: Run[] };
+export type SiteCommand = { type: 'toggle-change' | 'toggle-all' | 'remove-change' | 'forget-tool' | 'clear-files' | 'restore' | 'forget-learned'; id: string };
 export type ModelCommand = { type: 'models' } | { type: 'model'; id: string };
 export type UiCommand = Command | SiteCommand | ModelCommand;
 export type PageTool = 'pick' | 'draw';
@@ -52,6 +55,14 @@ function SiteSheet({ site, send, close }: { site?: Site; send: Props['send']; cl
     {site?.changes.map(change => <div class="item" key={change.id}>
       <label><input type="checkbox" disabled={off} checked={change.on} onChange={() => send({ type: 'toggle-change', id: change.id })}/><span>{change.name}{(change.js || change.build || !!change.functions?.length) && <small>Runs code{change.build?.libraries.length ? ` with ${change.build.libraries.map(item => item.name).join(', ')}` : ''}{change.functions?.length ? `, adds ${change.functions.map(item => item.name).join(', ')}` : ''}</small>}</span></label>
       <button type="button" onClick={() => send({ type: 'remove-change', id: change.id })}>Delete</button></div>)}
+    <h3>History</h3>
+    <Versions rows={site?.versions ?? []} restore={id => send({ type: 'restore', id })}/>
+    <h3>What it learned here</h3>
+    {!site?.learned?.length && <p>Nothing yet. What works on this site is noted after each task.</p>}
+    {!!site?.learned?.length && <details><summary>{site.learned.length} past {site.learned.length === 1 ? 'task' : 'tasks'}</summary>
+      {site.learned.map(run => <div class="item" key={run.at}><div><strong>{run.goal}</strong><small>{run.shape}</small></div>
+        <button type="button" onClick={() => send({ type: 'forget-learned', id: String(run.at) })}>Delete</button></div>)}
+      <div class="item"><div>Forget all of it</div><button type="button" onClick={() => send({ type: 'forget-learned', id: '' })}>Delete all</button></div></details>}
     <h3>Tools learned here</h3>
     {!site?.tools.length && <p>None yet. When you ask for the same kind of task twice, it becomes a tool.</p>}
     {site?.tools.map(tool => <div class="item" key={tool.name}><div><strong>{tool.name.replaceAll('_', ' ')}</strong><small>{tool.description}</small></div>
@@ -297,7 +308,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   useLayoutEffect(() => body.current!.mood(), [mood]);
   useEffect(() => () => body.current?.stop(), []);
   const resize = (next: boolean) => { patch({ panel: { ...view.panel, big: next } }); face.nudge(next ? 60 : -30, 1.2); };
-  function drag(event: PointerEvent, edge?: 'width' | 'height') {
+  function drag(event: PointerEvent, edge?: 'width' | 'height' | 'corner') {
     dragged.current = false;
     if (event.button || !overlay || mode || big) return;
     const target = event.currentTarget as HTMLElement, box = body.current!.now;
@@ -314,7 +325,9 @@ export function App({ view, site, surface, name = brand, models, send, start, co
       pace.add(e.clientX, e.clientY);
       const start = { side: box.side, x: box.x, y: box.y };
       next = { ...view.panel, ...start, ...(!edge ? { x: start.x + (box.side === 'right' ? -dx : dx), y: start.y - dy }
-        : edge === 'width' ? { width: clamp(box.w + (box.side === 'right' ? -dx : dx), least.w, most.w) } : { height: clamp(box.h - dy, least.h, most.h) }) };
+        : {
+        ...(edge !== 'height' && { width: clamp(box.w + (box.side === 'right' ? -dx : dx), least.w, most.w) }),
+        ...(edge !== 'width' && { height: clamp(box.h - dy, least.h, most.h) }) }) };
       move(next);
     };
     const done = () => {
@@ -374,10 +387,10 @@ export function App({ view, site, surface, name = brand, models, send, start, co
         {overlay && <IconButton name="close" label="Close chat" onClick={() => setOpen(false)}/>}</div>
       <main class="log" ref={feed} tabIndex={0} aria-label="Conversation" onScroll={event => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div class="rows" ref={rows}>
         {gate ? <div class="row them"><div class="card"><strong>{gate.title}</strong><p>{gate.text}</p></div></div> : <>
-          {!view.lines.length && <p class="row them loud">Hi! What can I do for you?</p>}
+          {!view.lines.length && <p class="row them">Hi! What can I do for you?</p>}
           {list.map(turn => 'steps' in turn ? <Steps key={turn.key} lines={turn.steps} now={busyNow && turn === ended && !view.partial ? view.activity || 'Thinking' : undefined}/>
-            : turn.line.kind === 'text' ? <Talk key={turn.key} text={turn.line.text} fresh={turn.key > known} latest={turn === ended && !view.partial} said={said}/> : <Entry key={turn.key} line={turn.line}/>)}
-          {view.partial && <Talk key={(view.lines.at(-1)?.id ?? 0) + 1} text={view.partial} live fresh latest={false} said={said}/>}
+            : turn.line.kind === 'text' ? <Talk key={turn.key} text={turn.line.text} fresh={turn.key > known} said={said}/> : <Entry key={turn.key} line={turn.line}/>)}
+          {view.partial && <Talk key={(view.lines.at(-1)?.id ?? 0) + 1} text={view.partial} live fresh said={said}/>}
           {busyNow && (view.partial || !ended || !('steps' in ended)) && <p class="row live"><Status text={view.partial ? 'Writing' : view.activity || 'Thinking'}/></p>}
           {view.approval && <aside class="row them" aria-live="assertive" aria-label="Approval needed"><div class="card"><strong>{view.approval.title}?</strong>
             {view.approval.detail && (view.approval.detail.split('\n').length > 6 ? <pre>{view.approval.detail}</pre> : <p>{view.approval.detail}</p>)}</div></aside>}
@@ -436,6 +449,6 @@ export function App({ view, site, surface, name = brand, models, send, start, co
       <button type="button" class="done" aria-label="Done" title="Done" onClick={mode.done}><Icon name="check"/></button></div></div>}
     {kind === 'peek' && <p class="says" role="status">{peek}</p>}
     {overlay && !open && !mode && <button type="button" class="hit" aria-label="Open chat" title={busy ? view.activity || 'Working' : `Ask ${name}`} onPointerDown={event => drag(event as any)} onPointerEnter={wake} onClick={tap(() => setOpen(true))}/>}
-    {overlay && open && !mode && !big && !phone && <><div class="edge top" onPointerDown={event => drag(event as any, 'height')} aria-hidden="true"/><div class="edge side" onPointerDown={event => drag(event as any, 'width')} aria-hidden="true"/></>}
+    {overlay && open && !mode && !big && !phone && <><div class="edge top" onPointerDown={event => drag(event as any, 'height')} aria-hidden="true"/><div class="edge side" onPointerDown={event => drag(event as any, 'width')} aria-hidden="true"/><div class="edge corner" onPointerDown={event => drag(event as any, 'corner')} aria-hidden="true"/></>}
   </div>;
 }

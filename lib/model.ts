@@ -7,21 +7,48 @@ import { OPENAI_CODEX_MODELS } from '@earendil-works/pi-ai/providers/openai-code
 import type { Store } from './kv';
 import type { ModelChoice } from './labels';
 
-export type Provider = 'openrouter' | 'codex';
+/** `api` is any other service reached with a key or an address; which one is in `via`. */
+export type Provider = 'openrouter' | 'codex' | 'api';
 export type Settings =
   | { provider: 'openrouter'; secret: string; model: string }
+  | { provider: 'api'; via: string; secret: string; model: string; baseUrl?: string }
   | { provider: 'codex'; secret: string; model: string; refresh: string; expires: number; account?: string };
 /** What the agent needs per request. `baseUrl` lets a site owner point the embed at their own endpoint. */
-export type Access = { provider: Provider; secret: string; model: string; baseUrl?: string };
+export type Access = { provider: Provider; secret: string; model: string; baseUrl?: string; via?: string };
 
-export const defaults: Record<Provider, string> = { openrouter: 'anthropic/claude-sonnet-5.6', codex: 'gpt-5.6-sol' };
-export const providerName: Record<Provider, string> = { openrouter: 'OpenRouter', codex: 'ChatGPT plan' };
+export type Wire = 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai' | 'mistral-conversations';
+export type Service = { name: string; api: Wire; baseUrl: string; models?: Record<string, Model<Api>>; /** Which listed model to start with. */ prefer?: RegExp;
+  /** Runs on the user's machine or an address they give. */ ownAddress?: boolean; keyless?: boolean };
+/** Filled by `providers.ts`, which only the extension loads, so that the embed stays small. */
+export const services: Record<string, Service> = {};
+const speakers: Partial<Record<string, StreamFn>> = {};
+export function register(list: Record<string, Service>, streams: Record<string, StreamFn>) { Object.assign(services, list); Object.assign(speakers, streams); }
+export const firstModel = (via: string) => { const all = Object.keys(services[via]?.models ?? {}); return all.filter(id => services[via]!.prefer?.test(id)).at(-1) ?? all.at(-1) ?? ''; };
+/** A key must not travel in the clear, except to this machine or the local network. */
+export function checkAddress(address: string): string {
+  const url = new URL(address.trim());
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|[\w-]+\.local)$/.test(url.hostname))) throw new Error('Use an https address, or http for a server on this computer or network.');
+  return url.href.replace(/\/$/, '');
+}
+
+export const defaults: Record<Exclude<Provider, 'api'>, string> = { openrouter: 'anthropic/claude-sonnet-5.6', codex: 'gpt-5.6-sol' };
+export const providerName: Record<Exclude<Provider, 'api'>, string> = { openrouter: 'OpenRouter', codex: 'ChatGPT plan' };
+export const labelFor = (access: { provider: Provider; via?: string }) => access.provider === 'api' ? services[access.via!]?.name ?? access.via! : providerName[access.provider];
 /** OpenRouter writes openai/gpt-…, a ChatGPT account knows the same model without the prefix. */
 export const modelName = (provider: Provider, name: string) => provider === 'codex' ? name.trim().replace(/^.*\//, '').toLowerCase() : name.trim();
 export const codexModels = Object.keys(OPENAI_CODEX_MODELS);
 /** What the connected account can use, for the picker in the chat. */
-export const modelChoices = async (provider: Provider): Promise<ModelChoice[]> => provider === 'codex'
-  ? Object.values(OPENAI_CODEX_MODELS).map(({ id, name }) => ({ id, name })).reverse() : (await openRouterModels()).map(({ id, name }) => ({ id, name }));
+export async function modelChoices(access: { provider: Provider; via?: string; baseUrl?: string; secret?: string }): Promise<ModelChoice[]> {
+  if (access.provider === 'codex') return Object.values(OPENAI_CODEX_MODELS).map(({ id, name }) => ({ id, name })).reverse();
+  if (access.provider === 'openrouter') return (await openRouterModels()).map(({ id, name }) => ({ id, name }));
+  const service = services[access.via!];
+  if (!service) return [];
+  if (service.models) return Object.values(service.models).map(({ id, name }) => ({ id, name })).reverse();
+  // A server of one's own says what it has.
+  const response = await fetch(`${access.baseUrl || service.baseUrl}/models`, { credentials: 'omit', signal: AbortSignal.timeout(8000), ...(access.secret && { headers: { Authorization: `Bearer ${access.secret}` } }) });
+  if (!response.ok) throw new Error(`The server returned ${response.status}`);
+  return ((await response.json()).data as { id: string }[]).map(({ id }) => ({ id, name: id }));
+}
 
 type Listed = { id: string; name: string; context_length?: number; architecture?: { input_modalities?: string[] }; supported_parameters?: string[] };
 let listed: Promise<Listed[]> | undefined;
@@ -37,6 +64,15 @@ export async function modelFor(access: Access): Promise<Model<Api>> {
     const known = (OPENAI_CODEX_MODELS as unknown as Record<string, Model<Api>>);
     const id = modelName('codex', access.model);
     return known[id] ?? { ...known[defaults.codex]!, id, name: id };
+  }
+  if (access.provider === 'api') {
+    const service = services[access.via!];
+    if (!service) throw new Error('That provider is not available here. Connect again.');
+    const baseUrl = access.baseUrl || service.baseUrl, known = service.models?.[access.model];
+    return known ? { ...known, baseUrl } : {
+      id: access.model, name: access.model, api: service.api, provider: access.via!, baseUrl, reasoning: false, input: ['text', 'image'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16000,
+    } as Model<Api>;
   }
   const info = access.baseUrl ? undefined : (await openRouterModels().catch(() => [])).find(model => model.id === access.model);
   return {
@@ -88,7 +124,8 @@ export function streamWith(access: () => Promise<Access>, onRequest?: () => void
       fetch: (input: RequestInfo | URL, init?: RequestInit) => patientFetch(input, { ...init, credentials: !/openrouter\.ai|chatgpt\.com/.test(model.baseUrl) ? 'same-origin' : 'omit' }, patience, onRetry),
       ...(model.api === 'openai-codex-responses' && { transport: 'sse' as const, headers: { ...options?.headers, originator: 'anybot' } }),
     } as SimpleStreamOptions;
-    return (model.api === 'openai-codex-responses' ? codex : completions)(model as any, context as Context as any, request);
+    const speak = model.api === 'openai-codex-responses' ? codex : speakers[model.api] ?? completions;
+    return (speak as any)(model, context as Context, request);
   };
 }
 export type { Store };

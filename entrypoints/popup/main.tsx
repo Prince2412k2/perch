@@ -2,7 +2,8 @@ import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { brand } from '../../lib/brand';
 import { Mark } from '../../lib/mark';
-import { codexModels, defaults, modelName, openRouterModels, type Provider } from '../../lib/model';
+import { checkAddress, codexModels, defaults, firstModel, modelChoices, modelName, openRouterModels, services } from '../../lib/model';
+import '../../lib/providers';
 import { getSettings, saveSettings } from '../../lib/settings';
 import { logDiagnostic } from '../../lib/diagnostics';
 import './style.css';
@@ -14,8 +15,11 @@ function Popup() {
   const oauth = !import.meta.env.SAFARI && !!browser.identity?.launchWebAuthFlow;
   const [manual, setManual] = useState(!oauth);
   const [connected, setConnected] = useState(false);
-  const [provider, select] = useState<Provider>('openrouter');
-  const [saved, setSaved] = useState<Provider>();
+  // 'openrouter', 'codex' or the name of another service.
+  const [provider, select] = useState('openrouter');
+  const [saved, setSaved] = useState<string>();
+  const [address, setAddress] = useState('');
+  const service = services[provider];
   const [key, setKey] = useState('');
   const [model, setModel] = useState(defaults.openrouter);
   const [busy, wait] = useState(true);
@@ -23,21 +27,50 @@ function Popup() {
   const [models, list] = useState<string[]>([]);
   useEffect(() => {
     if (provider === 'codex') list(codexModels);
-    else openRouterModels().then(found => list(found.map(model => model.id)), () => list([]));
+    else if (provider === 'openrouter') openRouterModels().then(found => list(found.map(model => model.id)), () => list([]));
+    else if (service?.models) list(Object.keys(service.models));
+    else list([]);
   }, [provider]);
+  /** A server of one's own is asked for its models once its address is there. */
+  async function lookUp() {
+    try { list((await modelChoices({ provider: 'api', via: provider, baseUrl: address ? checkAddress(address) : undefined, secret: key.trim() })).map(model => model.id)); report(''); }
+    catch { report('Could not list the models there. You can still type the model name.'); }
+  }
   const [visible, reveal] = useState(false);
   useEffect(() => {
     void Promise.all([getSettings(), browser.storage.session?.get('authError').catch(() => undefined)]).then(([saved, data]) => {
       if (saved) {
-        setModel(modelName(saved.provider, saved.model)); setConnected(true); select(saved.provider); setSaved(saved.provider);
+        const choice = saved.provider === 'api' ? saved.via : saved.provider;
+        setModel(modelName(saved.provider, saved.model)); setConnected(true); select(choice); setSaved(choice);
+        if (saved.provider === 'api') setAddress(saved.baseUrl ?? '');
       }
       if (data?.authError && !saved) report('Sign-in didn’t complete. Try again or use an API key.');
     }).catch(() => report('Extension storage is unavailable.')).finally(() => wait(false));
   }, []);
 
   async function connect() {
-    const name = modelName(provider, model);
+    const name = modelName(provider === 'codex' ? 'codex' : 'openrouter', model);
     if (busy || !name) return;
+    if (service) {
+      wait(true); report('');
+      try {
+        const old = await getSettings();
+        const secret = key.trim() || (old?.provider === 'api' && old.via === provider ? old.secret : '');
+        if (!secret && !service.keyless) return report('Enter your key.');
+        let baseUrl: string | undefined;
+        if (service.ownAddress) {
+          if (!address.trim() && !service.baseUrl) return report('Enter the server’s address.');
+          try { baseUrl = address.trim() ? checkAddress(address) : undefined; } catch (error) { return report((error as Error).message); }
+          // A key kept for one address is never sent to another without being typed again.
+          if (secret && !key.trim() && old?.provider === 'api' && old.baseUrl !== baseUrl) return report('Enter the key again for the new address.');
+        }
+        await saveSettings({ provider: 'api', via: provider, secret, model: name, ...(baseUrl && { baseUrl }) });
+        setConnected(true); setSaved(provider); setModel(name); setKey('');
+        finish();
+      } catch { report(`Could not save the provider connection. Reload ${brand} and try again.`); }
+      finally { wait(false); }
+      return;
+    }
     const manualConnect = provider === 'openrouter' && manual && !connected;
     if (manualConnect) void logDiagnostic('auth.started', { provider });
     wait(true); report('');
@@ -87,10 +120,15 @@ function Popup() {
       <p>{connected ? 'This connection works across sites.' : 'Connect once for this browser profile.'}</p>
       <fieldset disabled={busy}>
         <label>Provider<select value={provider} onChange={e => {
-          const selected = e.currentTarget.value as Provider;
-          select(selected); setConnected(selected === saved); setKey(''); report('');
-          setModel(selected === 'codex' ? defaults.codex : defaults.openrouter);
-        }}><option value="openrouter">OpenRouter</option><option value="codex">Codex · ChatGPT plan (experimental)</option></select></label>
+          const selected = e.currentTarget.value;
+          select(selected); setConnected(selected === saved); setKey(''); setAddress(''); report('');
+          setModel(selected === 'codex' ? defaults.codex : selected === 'openrouter' ? defaults.openrouter : firstModel(selected));
+        }}><option value="openrouter">OpenRouter</option><option value="codex">Codex · ChatGPT plan (experimental)</option>
+          <optgroup label="With your own key or server">{Object.entries(services).map(([id, item]) => <option value={id}>{item.name}</option>)}</optgroup></select></label>
+        {service?.ownAddress && <label>Server address<input value={address} placeholder={service.baseUrl || 'https://example.com/v1'} spellcheck={false} autoComplete="off" onInput={e => setAddress(e.currentTarget.value)} onBlur={() => void lookUp()}/></label>}
+        {service && <label>{service.keyless ? 'Key (if it needs one)' : `${service.name} key`}
+          <div class="key"><input {...(visible ? {type:'text' as const} : {type:'password' as const})} value={key} placeholder={connected ? 'Saved. Type to replace' : ''} autoComplete="off" onInput={e => setKey(e.currentTarget.value)}/>
+            <button type="button" onClick={() => reveal(!visible)}>{visible ? 'Hide' : 'Show'}</button></div></label>}
         {!connected && provider === 'openrouter' && oauth && <div class="switch">
           <button type="button" aria-pressed={!manual} onClick={() => setManual(false)}>Browser sign-in</button>
           <button type="button" aria-pressed={manual} onClick={() => setManual(true)}>API key</button>
@@ -100,10 +138,10 @@ function Popup() {
             onInput={e => setKey(e.currentTarget.value)} />
             <button type="button" onClick={() => reveal(!visible)}>{visible ? 'Hide' : 'Show'}</button></div>
         </label>}
-        <label>Model<input value={model} placeholder={provider === 'codex' ? defaults.codex : 'provider/model'} spellcheck={false} autoComplete="off" list="models"
+        <label>Model<input value={model} placeholder={provider === 'codex' ? defaults.codex : service ? 'model name' : 'provider/model'} spellcheck={false} autoComplete="off" list="models"
           onInput={e => setModel(e.currentTarget.value)} /><datalist id="models">{models.map(id => <option value={id}/>)}</datalist></label>
         <button class="primary" disabled={!model.trim() || (provider === 'openrouter' && !connected && manual && !key.trim())}>
-          {busy ? 'Connecting…' : connected ? 'Save' : provider === 'codex' ? 'Connect with ChatGPT' : manual ? 'Connect with key' : 'Continue with OpenRouter'} <b>↗</b>
+          {busy ? 'Connecting…' : connected ? 'Save' : provider === 'codex' ? 'Connect with ChatGPT' : service ? 'Connect' : manual ? 'Connect with key' : 'Continue with OpenRouter'} <b>↗</b>
         </button>
         {connected && <button class="reset" type="button" onClick={async () => {
           await saveSettings(null);
