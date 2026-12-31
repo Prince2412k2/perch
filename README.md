@@ -55,11 +55,40 @@ Logs leave out URLs, page text, prompts, tool arguments and credentials.
   data-endpoint="/ai/v1" data-model="anthropic/claude-sonnet-5.6"></script>
 ```
 
-- `data-endpoint` is an OpenAI-compatible URL on your side that adds your key. **Never put a secret key in the page.** Without an endpoint, each visitor connects their own OpenRouter account.
+- `data-endpoint` is an OpenAI-compatible URL on your side that adds your key. **Never put a secret key in the page.** `server/ai-proxy.mjs` is such a server (below).
+- Visitors can use their own OpenRouter key instead: the key button under "+" (or **Connect**, when there is no endpoint) takes a key or signs them in. It goes straight to OpenRouter, never to your server. It is kept in your site's storage, so any script on your site can read it, and the chat says so before they enter it.
 - `data-instructions` is public.
 - The embed stays on your site's own origin. It keeps its conversation per browser tab and resumes after navigation.
 - With a content security policy, allow the script, `'wasm-unsafe-eval'` and inline styles.
 - For manual start, add `data-manual` and call `Perch.init({ name, instructions, endpoint, model })`.
+
+### Keeping your key on your server
+
+`server/ai-proxy.mjs` needs Node 20 or later and no packages. Each request from the chat is one model call with your key added.
+
+```bash
+AI_KEY=your-key AI_MODEL=anthropic/claude-sonnet-5.6 \
+ALLOWED_ORIGINS=https://your.site node server/ai-proxy.mjs
+```
+
+It listens on `127.0.0.1:8787`; send `/ai/v1/` on your site to it with your web server, and use `data-endpoint="/ai/v1"`.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `AI_UPSTREAM` | OpenRouter | Any OpenAI-compatible base URL |
+| `PER_MINUTE` | 30 | Requests per visitor address |
+| `PER_DAY` | 2000 | Requests from everyone |
+| `MAX_TOKENS` | 4000 | Longest answer |
+| `TRUST_PROXY` | off | `1` when your web server sets `X-Forwarded-For` |
+
+One task takes several requests. The model and answer length are yours whatever the page asks for, and web search and file plugins are removed.
+
+The origin check stops other websites from using it in a browser, not a script that fakes the header. So set a spending limit on the key itself, and if only your members should use it, mount the handler in your own app with a login check:
+
+```js
+import { createProxy } from './ai-proxy.mjs';
+const agent = createProxy({ key, model, origins: ['https://your.site'], allow: request => isSignedIn(request) });
+```
 
 ## Checks
 

@@ -6,6 +6,7 @@ import { defaults, modelChoices, type Access } from '../lib/model';
 import { createPage } from '../lib/page';
 import { createSession, type Command } from '../lib/session';
 import { applyChanges, siteKey, togglePaused, type Change } from '../lib/site';
+import { keyPanel } from './key-panel';
 import type { UiCommand } from '../lib/ui/App';
 import { mount } from '../lib/ui/mount';
 
@@ -15,7 +16,7 @@ export type Options = {
   /** What the agent should know about this site. Public: visitors can read it. */
   instructions?: string;
   model?: string;
-  /** An OpenAI-compatible base URL that adds the owner's key. Without it, visitors connect their own OpenRouter account. */
+  /** An OpenAI-compatible base URL on your own server that adds your key (see server/). Visitors can still use their own instead. */
   endpoint?: string;
 };
 
@@ -40,8 +41,18 @@ async function finishSignIn() {
   const response = await fetch('https://openrouter.ai/api/v1/auth/keys', { method: 'POST', credentials: 'omit',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }) });
   const key = response.ok ? (await response.json()).key : undefined;
-  if (typeof key === 'string') await kv.set('key', key);
+  if (typeof key === 'string') await kv.set('own-key', key);
 }
+
+/** The visitor's own key, for this tab or for this device. `key` is where earlier versions kept it. */
+const ownKey = {
+  async get(legacy: boolean) { return sessionStorage.getItem('anybot-key') || await kv.get<string>('own-key') || (legacy ? await kv.get<string>('key') : undefined) || undefined; },
+  async set(key: string | undefined, remember = false) {
+    await kv.set('key', undefined);
+    await kv.set('own-key', key && remember ? key : undefined);
+    if (key && !remember) sessionStorage.setItem('anybot-key', key); else sessionStorage.removeItem('anybot-key');
+  },
+};
 
 /** One conversation per tab. A duplicated tab copies sessionStorage, so the lock decides who keeps it. */
 async function tabId() {
@@ -69,11 +80,26 @@ export async function init(options: Options = {}) {
   await finishSignIn().catch(() => {});
   const changes = applyChanges();
   const storeKey = siteKey(location.origin);
+  // A visitor's own key goes straight to OpenRouter; without one, the owner's server is used if there is one.
   const access = async (): Promise<Access | undefined> => {
-    const model = (!options.endpoint && await kv.get<string>('model')) || options.model || defaults.openrouter;
-    if (options.endpoint) return { provider: 'openrouter', secret: '', model, baseUrl: new URL(options.endpoint, location.href).href.replace(/\/$/, '') };
-    const secret = await kv.get<string>('key');
-    return secret ? { provider: 'openrouter', secret, model } : undefined;
+    const secret = await ownKey.get(!options.endpoint);
+    if (secret) {
+      // With a server, data-model may be a name only that server knows.
+      const named = !options.endpoint || options.model?.includes('/') ? options.model : undefined;
+      return { provider: 'openrouter', secret, model: await kv.get<string>('model') || named || defaults.openrouter };
+    }
+    if (options.endpoint) return { provider: 'openrouter', secret: '', model: options.model || defaults.openrouter, baseUrl: new URL(options.endpoint, location.href).href.replace(/\/$/, '') };
+  };
+  const askForKey = async () => {
+    const changed = async () => session.account(await access());
+    const panel = keyPanel({
+      has: !!await ownKey.get(!options.endpoint),
+      async save(key, remember) { await ownKey.set(key, remember); await changed(); },
+      signIn: () => void signIn(),
+      async remove() { await ownKey.set(undefined); await changed(); },
+    });
+    ui.layer(panel.node);
+    panel.open();
   };
   const host: Host = {
     page: (command, arg) => ui.follow(command, page.run(command, arg)) as any,
@@ -109,7 +135,7 @@ export async function init(options: Options = {}) {
     await showSite();
   }
   const ui = mount({
-    changes, name: options.name, send: message => void send(message), connect: () => void signIn(),
+    changes, name: options.name, send: message => void send(message), connect: () => void askForKey(), ownKey: () => void askForKey(),
     attach: items => void session.command({ type: 'ui', patch: { attachments: [...session.view().attachments, ...items].slice(-12), panel: { ...session.view().panel, open: true } } }),
     keep: change => void sites.get().then(async list => { await save([...list, change]); await showSite(); }),
   });

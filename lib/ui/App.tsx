@@ -26,6 +26,8 @@ export type Mode = { hint: string; buttons: { icon?: IconName; pen?: string; lab
 export type Props = {
   view: View; site?: Site; surface: 'overlay' | 'panel'; name?: string; models?: ModelChoice[];
   send(command: UiCommand): void; connect(): void; start(tool: PageTool): void; canDraw?: boolean; mode?: Mode; hidden?: boolean;
+  /** Where the visitor of an embedding site can put in a key of their own. */
+  ownKey?(): void;
   /** Tells the eyes where on the page something is being done. */
   watch?(look: (x: number, y: number) => void): void;
 };
@@ -110,7 +112,7 @@ function useRoom() {
   return room;
 }
 
-export function App({ view, site, surface, name = brand, models, send, start, connect, canDraw, mode, hidden, watch }: Props) {
+export function App({ view, site, surface, name = brand, models, send, start, connect, ownKey, canDraw, mode, hidden, watch }: Props) {
   const [draft, edit] = useState(view.draft);
   const [sheet, setSheet] = useState(false);
   const [menu, setMenu] = useState<'model' | 'mode'>();
@@ -425,6 +427,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
               <div class="extra" inert={!more}><div>
                 {canDraw && tools('draw', 'Draw on the page', 'draw', () => start('draw'))}
                 {tools('image', 'Add a picture', 'image', () => { files.current!.value = ''; files.current!.click(); })}
+                {ownKey && tools('key', 'Use your own key', 'key', ownKey)}
                 <IconButton name="shield" label={approvals.find(item => item.id === view.mode)!.name} aria-expanded={menu === 'mode'} aria-haspopup="true" onClick={() => setMenu(menu === 'mode' ? undefined : 'mode')}/></div></div>
               {tools('pick', 'Select something on the page', 'pick', () => start('pick'))}
               {view.account?.provider && <button type="button" class="model" aria-haspopup="true" aria-expanded={menu === 'model'} aria-label={`Model: ${modelLabel(view.account.model, models)}`} title={view.account.model}

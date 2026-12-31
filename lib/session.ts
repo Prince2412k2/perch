@@ -167,6 +167,9 @@ export function createSession(options: {
       const stream = streamWith(async () => {
         const current = await options.access();
         if (!current) throw new Error('The model provider was disconnected.');
+        // This run's requests go where it started: a key saved since then belongs somewhere else.
+        if (current.provider !== active.provider || (current as { via?: string }).via !== (active as { via?: string }).via || (current as { baseUrl?: string }).baseUrl !== (active as { baseUrl?: string }).baseUrl)
+          throw new Error('The model connection changed. Send your message again.');
         return current;
       }, () => { asked = Date.now(); options.log?.('request'); }, status => update({ activity: status === 429 ? 'The model provider is rate limiting. Retrying…' : 'The model provider has a problem. Retrying…' }), options.patience);
       const tools = makeTools({

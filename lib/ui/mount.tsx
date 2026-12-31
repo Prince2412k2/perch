@@ -16,6 +16,7 @@ import css from './ui.css?inline';
 
 export type Surface = {
   send(command: UiCommand): void; connect(): void; name?: string;
+  ownKey?(): void;
   attach(items: Attachment[]): void; keep(change: Change): void; changes: ReturnType<typeof applyChanges>;
   /** A picture of the visible page. Without it nothing can be drawn. */
   snap?(): Promise<Blob>;
@@ -100,7 +101,7 @@ export function mount(surface: Surface) {
         save={(name, rule) => { surface.keep({ id: uid(), name, css: rule, inserts: [], path: '/', on: true, at: Date.now() }); start(); }}/>}
       {tool === 'draw' && <Drawer host={host} bar={bar} cancel={() => start()} finish={marked => void finishDrawing(marked)}/>}
       {work && view.status === 'running' && <Working work={hidden ? { ...work, still: true } : work} name={surface.name ?? brand} waiting={!!view.approval} closed={!tool && (!view.panel.open || !!view.aside)} stop={() => surface.send({ type: 'stop' })}/>}
-      <App view={view} site={site} models={models} surface="overlay" name={surface.name} send={send} connect={surface.connect} start={start} canDraw={!!surface.snap} mode={tool && mode} hidden={hidden} watch={watch}/>
+      <App view={view} site={site} models={models} surface="overlay" name={surface.name} send={send} connect={surface.connect} ownKey={surface.ownKey} start={start} canDraw={!!surface.snap} mode={tool && mode} hidden={hidden} watch={watch}/>
     </div>;
   }
   render(<><style>{css}</style><Root/></>, root);
@@ -113,6 +114,8 @@ export function mount(surface: Surface) {
 
   return {
     host,
+    /** Puts something of the caller's inside the chat's own closed root, where the page cannot reach it. */
+    layer(node: HTMLElement) { root.append(node); },
     view(patch: Partial<View>) {
       // A state from before the user's last word on it. A question to the user still opens the chat.
       if (patch.panel && own && Date.now() - own.at < 2500 && patch.panel.open !== own.panel.open && !patch.approval) patch = { ...patch, panel: own.panel };
