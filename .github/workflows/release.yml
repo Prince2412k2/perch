@@ -1,0 +1,72 @@
+name: CI and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Install Rust with WebAssembly target
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+      - run: npm ci
+      - run: npm run build:all
+      - run: npm run check
+      - run: npm test
+      - name: Package release assets
+        if: github.event_name == 'push'
+        run: |
+          mkdir release
+          for target in chrome-mv3 firefox-mv3 edge-mv3 safari-mv3 embed; do
+            (cd ".output/$target" && zip -qr "../../release/perch-$target.zip" .)
+          done
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: perch-release
+          path: release/*.zip
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: perch-release
+          path: release
+      - name: Publish versioned GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p 'require("./package.json").version')"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Bump package.json and package-lock.json to publish a new version."
+            exit 0
+          fi
+
+          gh release create "$tag" release/*.zip \
+            --target "$GITHUB_SHA" \
+            --title "Perch ${tag#v}" \
+            --generate-notes

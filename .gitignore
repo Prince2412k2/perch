@@ -1,0 +1,11 @@
+node_modules/
+.wxt/
+.anybot-dev/
+.output/
+runtime/target/
+runtime/pkg/
+*.tsbuildinfo
+.DS_Store
+session-*.json
+unpack/target/
+unpack/pkg/
