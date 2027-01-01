@@ -145,6 +145,28 @@ export function createAudit({ own, shadow, topAt, controls, nameOf, visible, inV
       const blank = Array.from(document.querySelectorAll('[data-anybot-ui]')).flatMap(host => Array.from(shadow(host)?.querySelectorAll<HTMLElement>('.k-empty') ?? [])).filter(el => visible(el) && inView(el));
       if (blank.length) add(blank[0], `An empty state is showing: "${clip(squash(blank[0]!.innerText), 60)}". If the site has data for it, the code that reads the site finds nothing.`);
 
+      // Habits that make an interface look careless, in what was built here.
+      const twice: HTMLElement[] = [], bars: HTMLElement[] = [], halos: HTMLElement[] = [], washed: HTMLElement[] = [], nested: HTMLElement[] = [], corners = new Set<number>();
+      const parts = Array.from(document.querySelectorAll<HTMLElement>('[data-anybot-ui],[data-anybot]')).flatMap(box => [box, ...Array.from((shadow(box) ?? box).querySelectorAll<HTMLElement>('*'))]).slice(0, 1500);
+      const boxed = new Map<Element, boolean>();
+      for (const el of parts) {
+        if (!visible(el) || !inView(el)) continue;
+        const style = getComputedStyle(el), box = el.getBoundingClientRect(), sides = ['Top', 'Right', 'Bottom', 'Left'].map(side => color(style.getPropertyValue(`border-${side.toLowerCase()}-color`))[3] > 0.05 && style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== 'none' ? parseFloat(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) : 0);
+        const radius = parseFloat(style.borderTopLeftRadius) || 0, shadows = style.boxShadow === 'none' ? [] : style.boxShadow.split(/,(?![^(]*\))/).filter(part => !/inset/.test(part)).map(part => ({ tint: color(/^[a-z]+\([^)]*\)|^#\w+/i.exec(part.trim())?.[0] ?? '#000'), size: (part.replace(/[a-z]+\([^)]*\)/i, '').match(/-?[\d.]+px/g) ?? []).map(parseFloat) })).filter(part => part.tint[3] > 0.02);
+        const soft = shadows.some(({ size }) => (size[2] ?? 0) >= 8), large = box.width > 60 && box.height > 40;
+        if (large && soft && sides.every(side => side > 0)) twice.push(el);
+        if (radius >= 4 && box.height > 24 && Math.max(sides[1]!, sides[3]!) >= 3 && sides.filter(side => side >= 3).length === 1) bars.push(el);
+        if (shadows.some(({ tint, size }) => !size[0] && !size[1] && (size[2] ?? 0) >= 6 && Math.max(tint[0], tint[1], tint[2]) - Math.min(tint[0], tint[1], tint[2]) > 60)) halos.push(el);
+        if (/text/.test(style.getPropertyValue('background-clip') + style.getPropertyValue('-webkit-background-clip')) && style.backgroundImage !== 'none') washed.push(el);
+        if (radius && radius < Math.min(box.width, box.height) / 2 - 1) corners.add(Math.round(radius));
+        const card = large && radius >= 4 && !/^(button|input|select|textarea|a|img)$/.test(el.localName) && !/^(fixed|absolute)$/.test(style.position) && (soft || sides.every(side => side > 0));
+        boxed.set(el, card);
+        if (card) for (let node = up(el); node; node = up(node)) if (boxed.get(node)) { nested.push(el); break; }
+      }
+      const habit = (list: HTMLElement[], what: string) => { if (list.length) add(list[0], `${what}: ${[...new Set(list.map(label))].slice(0, 3).join(', ')}.`); };
+      habit(twice, 'A border and a soft shadow on the same box; keep one'); habit(bars, 'A colored bar down one side of a rounded box'); habit(halos, 'A colored glow'); habit(washed, 'Text filled with a gradient'); habit(nested, 'A card inside a card');
+      if (corners.size > 4) findings.push({ ours: true, text: `${corners.size} different corner sizes (${[...corners].sort((a, b) => a - b).join(', ')} px). Two or three are enough.` });
+
       // 4. The page as a whole.
       const page = document.scrollingElement;
       if (page && page.scrollWidth > innerWidth + 4) add(undefined, `The page scrolls sideways: ${page.scrollWidth}px of content in a ${innerWidth}px window.`);

@@ -14,7 +14,7 @@ import { beats } from './beats';
 import { createFace, type Mood } from './face';
 import { ball, createBody, createThrow, least, usual, type Body, type Kind } from './motion';
 import { filesIn, readFile, Thumb } from './pictures';
-import { Paint, toneOf } from './paint';
+import { tintOf } from './tint';
 import { Steps, Talk, Thinking, turns } from './talk';
 
 export type Site = { origin: string; changes: Change[]; tools: SiteTool[]; files?: FileStats; versions?: Row[]; learned?: Run[];
@@ -208,7 +208,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
     const box = field.current;
     if (!box) return;
     box.style.height = 'auto';
-    box.style.height = `${Math.min(130, Math.max(32, box.scrollHeight))}px`;
+    box.style.height = `${Math.min(130, Math.max(36, box.scrollHeight))}px`;
   };
   useLayoutEffect(fit, [draft]);
   // Text wraps differently in another width, and the chat may be laid out only after this box.
@@ -226,6 +226,8 @@ export function App({ view, site, surface, name = brand, models, send, start, co
     // On a phone the keyboard would cover the greeting.
     if (matchMedia('(pointer: fine)').matches) { const timer = setTimeout(() => field.current?.focus({ preventScroll: true }), 160); return () => clearTimeout(timer); }
   }, [open]);
+  // A question to the user is never out of sight.
+  useLayoutEffect(() => { if (view.approval) { stick.current = true; toEnd(); } }, [view.approval?.id]);
   useEffect(() => { if (view.approval || mode) setMenu(undefined); }, [!!view.approval, !!mode]);
 
   function type(value: string) {
@@ -376,24 +378,23 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   const tools = (key: string, label: string, icon: IconName, run: () => void): ComponentChildren => <IconButton key={key} name={icon} label={label} onClick={() => { setMenu(undefined); setMore(false); run(); }}/>;
   const list = turns(view.lines), busyNow = busy && !view.approval, ended = list.at(-1);
 
-  const classes = ['shell', side, kind === 'peek' && 'peek', open && overlay && 'open', !overlay && 'panel open', mode && 'tool', big && 'big', overlay && room.height < 400 && 'short', moving && 'moving', (hidden || away) && 'shy'].filter(Boolean).join(' ');
-  return <><div class={classes} ref={shell} data-mood={mood} data-tone={toneOf(mood)} onDragOver={over} onDrop={dropped} onPointerDown={wake} onKeyDown={event => {
+  const classes = ['shell', side, kind === 'peek' && 'peek', open && overlay && 'open', !overlay && 'panel open', mode && 'tool', big && 'big', overlay && room.height < 400 && 'short', moving && 'moving', (hidden || away) && 'shy', tab && 'folders'].filter(Boolean).join(' ');
+  return <><div class={classes} ref={shell} data-mood={mood} data-c={tintOf({ mood, busy, needs: !!view.approval, points: !!mode })} onDragOver={over} onDrop={dropped} onPointerDown={wake} onKeyDown={event => {
     wake();
     if (event.key !== 'Escape' || mode) return;
     if (menu || more) { setMenu(undefined); setMore(false); field.current?.focus(); } else if (tab) setTab(); else if (big) resize(false); else if (overlay && open) setOpen(false);
   }}>
-    <Paint mood={mood} width={Math.ceil(overlay ? size.w : room.width)} height={Math.ceil(overlay ? size.h : room.height)}/>
-    <button type="button" class="face" aria-label="Poke the assistant" tabIndex={open && !mode ? 0 : -1} onPointerDown={event => drag(event as any)}
-      onClick={tap(() => { if (state.current) face.blink(); else { clearTimeout(calm.current); face.poke(); } })} ref={node => { if (node && face.node.parentNode !== node) node.append(face.node); }}/>
+    <button type="button" class="face" aria-label={tab ? 'Back to chat' : 'Poke the assistant'} title={tab ? 'Back to chat' : undefined} tabIndex={open && !mode ? 0 : -1} onPointerDown={event => drag(event as any)}
+      onClick={tap(() => { if (tab) setTab(); else if (state.current) face.blink(); else { clearTimeout(calm.current); face.poke(); } })} ref={node => { if (node && face.node.parentNode !== node) node.append(face.node); }}/>
     <section class="in" role="dialog" aria-label={name} inert={!open || !!mode}>{shown && <>
       {open && !mode && <div class="grab" onPointerDown={event => drag(event as any)} onDblClick={() => overlay && !phone && resize(!big)} aria-hidden="true"/>}
-      <div class="corner first">
+      {!tab && <><div class="corner first">
         {!!view.lines.length && <IconButton name="compose" label="New chat" onClick={() => { send({ type: 'clear' }); setTab(); feel('hello', 1400); }}/>}
         {site && !gate && <IconButton name="menu" label="Menu" aria-pressed={!!tab} onClick={() => setTab(tab ? undefined : 'history')}/>}</div>
       <div class="corner last">
         {!!site?.changes.length && <IconButton name={off ? 'hidden' : 'eye'} label={off ? 'Show my changes' : 'Show original site'} aria-pressed={!off} onClick={() => send({ type: 'toggle-all', id: '' })}/>}
         {overlay && !phone && <IconButton name={big ? 'smaller' : 'bigger'} label={big ? 'Make it smaller' : 'Make it bigger'} onClick={() => resize(!big)}/>}
-        {overlay && <IconButton name="close" label="Close chat" onClick={() => setOpen(false)}/>}</div>
+        {overlay && <IconButton name="close" label="Close chat" onClick={() => setOpen(false)}/>}</div></>}
       <main class="log" ref={feed} tabIndex={0} aria-label="Conversation" onScroll={event => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div class="rows" ref={rows}>
         {gate ? <div class="row them"><div class="card"><strong>{gate.title}</strong><p>{gate.text}</p></div></div> : <>
           {!view.lines.length && <article class="row them text"><div class="bubble"><p>Hi! What can I do for you?</p></div></article>}
@@ -402,18 +403,19 @@ export function App({ view, site, surface, name = brand, models, send, start, co
           {view.partial && <Talk key={(view.lines.at(-1)?.id ?? 0) + 1} text={view.partial} live fresh said={said}/>}
           {busyNow && (view.partial || !ended || !('steps' in ended)) && <div class="row steps live"><Thinking text={view.partial ? 'Writing' : view.thought || (/^(Condensing|The model)/.test(view.activity) ? view.activity : 'Thinking')} seed={view.lines.at(-1)?.id ?? 0}/></div>}
           {view.approval && <aside class="row them" aria-live="assertive" aria-label="Approval needed"><div class="card"><strong>{view.approval.title}?</strong>
-            {view.approval.detail && (view.approval.detail.split('\n').length > 6 ? <pre>{view.approval.detail}</pre> : <p>{view.approval.detail}</p>)}</div></aside>}
+            {view.approval.detail && (view.approval.detail.split('\n').length > 6 ? <pre>{view.approval.detail}</pre> : <p>{view.approval.detail}</p>)}
+            <div class="ask"><button type="button" class="all" onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'task' })}>Allow all in this task</button>
+              <span {...mind('sad')}><IconButton name="close" class="no" label="Not now" onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'no' })}/></span>
+              <span {...mind('happy')}><IconButton name="check" class="yes" label="Allow" onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'once' })}/></span></div></div></aside>}
           {view.status === 'paused' && <p class="row aside">I stopped before this was finished.</p>}
         </>}
       </div></main>
       <div class="dock" ref={dock}>
         {!!nudges.length && <div class="nudges">{nudges.map(([label, run]) => <button type="button" key={label} onClick={run}>{label}</button>)}</div>}
         {gate ? <div class="ask"><button type="button" class="yes" onClick={gate.run}>{gate.yes}</button></div>
-        : <>{view.approval ? <div class="ask">
-          <button type="button" class="no" {...mind('sad')} onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'no' })}>Not now</button>
-          <button type="button" class="yes" {...mind('happy')} onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'once' })}>Allow</button>
-          <button type="button" class="all" onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'task' })}>Allow all in this task</button></div>
-          : null}
+        : <>{!!view.queue?.length && <ul class="queue" aria-label="Next in line">{view.queue.map(item => <li key={item.id}><small>Next</small><span title={item.text}>{item.text}</span>
+            {!busy && <IconButton name="next" class="small" label="Start this now" onClick={() => send({ type: 'queue', id: item.id, do: 'start' })}/>}
+            <IconButton name="close" class="small" label="Take it out of the line" onClick={() => send({ type: 'queue', id: item.id, do: 'remove' })}/></li>)}</ul>}
           <form class="composer" onSubmit={event => { event.preventDefault(); submit(); }}
             onPaste={event => take(event, event.clipboardData)}>
             {problem && <p class="problem" role="alert">{problem}</p>}
@@ -433,7 +435,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
           <Popup open={menu === 'mode' && more} class="for-asking" style={{ '--n': canDraw ? 3 : 2 }} role="radiogroup" aria-label="When to ask">{approvals.map(item => <IconButton key={item.id} name={item.icon} label={item.name} class={item.id === 'off' ? 'loose' : ''} role="radio" aria-checked={item.id === view.mode} data-tip={item.name}
             onClick={() => { patch({ mode: item.id }); setMenu(undefined); }}/>)}</Popup>
               <div class="bar" onPointerDown={event => { if (event.target === event.currentTarget) { event.preventDefault(); field.current?.focus(); } }}>
-                <textarea ref={field} rows={1} value={draft} aria-label="Message" placeholder={more ? 'Ask away' : view.approval ? 'Yes, no, or a change' : busy ? 'Add or correct something' : mood === 'sleep' ? 'Zzz' : mood === 'bored' ? 'Still here if you need me' : mood === 'oops' ? 'Want to try that again?' : 'Ask, or give me a task'}
+                <textarea ref={field} rows={1} value={draft} aria-label="Message" placeholder={more ? 'Ask away' : view.approval ? 'Yes, no, or a change' : busy ? 'Add, change, or ask for more' : mood === 'sleep' ? 'Zzz' : mood === 'bored' ? 'Still here if you need me' : mood === 'oops' ? 'Want to try that again?' : 'Ask, or give me a task'}
                   onFocus={() => { setMenu(undefined); setMore(false); }} onInput={event => type(event.currentTarget.value)}
                   onKeyDown={event => {
                     if (event.isComposing || event.keyCode === 229) return;
@@ -451,7 +453,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
         </>}
       </div>
       {held && <div class="drop"><Icon name="notes"/></div>}
-      {tab && site && <Menu site={site} tab={tab} busy={busy} send={send} open={setTab} close={() => setTab()}/>}
+      {tab && site && <Menu site={site} tab={tab} busy={busy} width={overlay ? size.w : room.width} height={overlay ? size.h : room.height} send={send} open={setTab}/>}
     </>}</section>
     {mode && <div class="toolbar"><span role="status">{mode.hint}</span><div class="toolbar-kit">
       {mode.buttons.map(item => item.pen ? <button type="button" key={item.label} class="pen" style={{ '--pen': item.pen }} aria-label={item.label} aria-pressed={!!item.on} onClick={item.run}/>

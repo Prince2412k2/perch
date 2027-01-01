@@ -23,8 +23,8 @@ const play = (...steps) => { i = 0; model(input => { told = input.last; return s
 await step('lesson', async () => {
   play({ tool: 'read', args: {} }, { tool: 'draw', say: 'I’ll show you the three things that matter here.', args: { steps: [
     { say: lines[0], marks: [{ kind: 'circle', at: 'New category' }, { kind: 'arrow', at: 'New category', text: 'first' }] },
-    { say: lines[1], marks: [{ kind: 'box', at: '280', color: 'apples' }, { kind: 'highlight', at: 'tr:nth-child(2)' }, { kind: 'underline', at: 'Left' }] },
-    { say: lines[2], marks: [{ kind: 'circle', at: 'Close January', color: 'pottery' }, { kind: 'number', at: 'Close the month', text: '3' }] }] } }, { text: 'Want me to add your first category with you?' });
+    { say: lines[1], marks: [{ kind: 'box', at: '280' }, { kind: 'highlight', at: 'tr:nth-child(2)' }, { kind: 'underline', at: 'Left' }] },
+    { say: lines[2], marks: [{ kind: 'circle', at: 'Close January' }, { kind: 'number', at: 'Close the month', text: '3' }] }] } }, { text: 'Want me to add your first category with you?' });
   await say(page, 'teach me how this works');
   await until('the flight', async () => (await ui(page, root => !!root.querySelector('.tells.waits')))); await page.waitForTimeout(620); await shot('0-flying');
   await said(lines[0]); await page.waitForTimeout(3300); await shot('1');

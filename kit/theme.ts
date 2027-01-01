@@ -62,7 +62,7 @@ export function tokens(theme: Theme): Record<string, string> {
   const ground = dark ? step(0.12) : step(0.07);
   const signal = (color: string) => hex(legible(parse(color), ground, far, 4.6));
   const density = { compact: [30, 6], cozy: [38, 8], roomy: [48, 11] }[theme.density ?? 'cozy'] as [number, number];
-  const radius = theme.radius ?? 6, edges = theme.edges ?? 'line';
+  const radius = theme.radius ?? 8, edges = theme.edges ?? 'line';
   return {
     '--bg': hex(base), '--surface': hex(step(0.035)), '--raised': hex(raised), '--hover': hex(step(dark ? 0.08 : 0.05)), '--active': hex(ground),
     '--line': edges === 'tone' ? 'transparent' : hex(step(0.13)), '--line-strong': hex(step(0.28)),
@@ -70,7 +70,8 @@ export function tokens(theme: Theme): Record<string, string> {
     '--accent': hex(accent), '--accent-text': hex(legible(accent, ground, far, 4.6)), '--accent-soft': hex(mix(base, accent, dark ? 0.24 : 0.14)),
     '--on-accent': contrast(accent, [255, 255, 255]) >= contrast(accent, [12, 12, 12]) ? '#ffffff' : '#0c0c0c',
     '--good': signal('#2f9e63'), '--warn': signal('#c98a1b'), '--bad': signal('#d5483f'),
-    '--shadow': edges === 'shadow' ? `0 1px 2px rgb(0 0 0 / ${dark ? 0.4 : 0.08}), 0 12px 32px rgb(0 0 0 / ${dark ? 0.45 : 0.12})` : `0 10px 30px rgb(0 0 0 / ${dark ? 0.4 : 0.12})`,
+    // What floats is lifted once: by a soft shadow on a light page, by a line on a dark one, where a shadow would not show.
+    '--shadow': dark ? 'none' : `0 2px 6px rgb(0 0 0 / .08), 0 12px 32px rgb(0 0 0 / ${edges === 'shadow' ? 0.14 : 0.12})`, '--float-line': dark ? hex(step(0.28)) : 'transparent',
     '--r': `${radius}px`, '--r-sm': `${Math.round(radius * 0.6)}px`, '--row': `${density[0]}px`, '--gap': `${density[1]}px`, '--size': `${theme.size ?? 14}px`,
     '--font': theme.font ?? fonts.system, '--display': theme.display ?? theme.font ?? fonts.system, '--mono': theme.mono ?? fonts.mono, 'color-scheme': dark ? 'dark' : 'light',
   };

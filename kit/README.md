@@ -4,10 +4,10 @@ React components for building interface on someone else's site. Import them in m
 
 ```tsx
 import { useState } from 'react';
-import { mount, fonts, useSite, useStored, useHotkey, operate, text, Bar, Grow, Split, List, Input, Avatar, IconButton, Command } from '@anybot/kit';
+import { mount, useSite, useStored, useHotkey, operate, text, Bar, Grow, Split, List, Input, Avatar, IconButton, Command } from '@anybot/kit';
 import css from './app.css?inline';
 
-const theme = { base: '#11140f', accent: '#c8f25c', font: fonts.humanist, display: fonts.slab, radius: 2, density: 'compact', edges: 'line' };
+const theme = { light: { base: '#ffffff', accent: '#2456d6' }, dark: { base: '#17181b', accent: '#7ea2ff' } };
 
 function App({ mod }) {
   const items = useSite(() => [...document.querySelectorAll('.row')].map(el => ({ el, id: el.id, title: text(el.querySelector('.title')) })));
@@ -18,7 +18,7 @@ export default mod => mount(mod, <App mod={mod}/>, { theme, css, over: '.main-co
 ```
 
 ## mount(mod, ui, options)
-- `theme`: `{ base, ink?, accent, font?, display?, mono?, radius?, density?, size?, edges? }` or `{ light, dark }`, which follows the system. Colors are hex. Every other color is derived and kept legible. `fonts` has stacks people already have: system, grotesk, geometric, humanist, industrial, rounded, oldstyle, transitional, didone, slab, mono.
+- `theme`: `{ base, ink?, accent, font?, display?, mono?, radius?, density?, size?, edges? }` or `{ light, dark }`, which follows the system. Colors are hex. Every other color is derived and kept legible. Most work needs only base and accent: the other defaults are one sans family, 14 px, rows of 38 px and corners of 8. `fonts` has stacks people already have: system, grotesk, geometric, humanist, industrial, rounded, oldstyle, transitional, didone, slab, mono.
 - `over: 'page'` or `over: '<selector>'`: covers that area and follows it. The original stays alive underneath, so you can read it and press its buttons. It hides itself when the area is gone. This is the way to replace a view.
 - `into: '<selector>'` with `position`: into the page's flow instead.
 - neither: nothing visible by itself; use Window or Dialog.

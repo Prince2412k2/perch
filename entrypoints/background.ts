@@ -501,7 +501,7 @@ async travel(by) {
         return void showSite(port, info.origin);
       }
       if (message.type === 'toggle-change' || message.type === 'toggle-all' || message.type === 'remove-change' || message.type === 'forget-tool' || message.type === 'clear-files' || message.type === 'restore' || message.type === 'forget-learned') return siteCommand(info.origin, message, info.tab ?? (await activeTab())?.id);
-      if (message.type === 'send' && session.view().status !== 'running') {
+      if ((message.type === 'send' || message.type === 'queue' && message.do === 'start') && session.view().status !== 'running') {
         const from = info.tab ?? (await activeTab())?.id;
         if (from !== undefined) setCurrent(from);
       }

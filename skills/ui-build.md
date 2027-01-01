@@ -3,10 +3,10 @@
 Do not repaint the site's own elements. Their markup is not yours, it changes, and hidden layers show through. Build your own components from @anybot/kit and let them sit over or in place of the part you redesign. Read /kit/README.md first; it lists everything with an example.
 
 ## Files
-- brief.md: the direction.
+- brief.md: the plan.
 - data.ts: the only file that knows the site. It turns the page or its requests into plain typed items, and has the actions (open, archive, search) that operate the original.
 - One file per component, small. App.tsx puts them together. main.tsx only mounts.
-- app.css (import it with ?inline): layout and the signature detail, using the kit's variables. No new colors.
+- app.css (import it with ?inline): layout, using the kit's variables. No new colors, and no second version of something the kit has.
 - style.css: only to hide or make room for things of the site. A few rules.
 
 ## Getting data, best first
@@ -22,7 +22,8 @@ Look at real items with run_code or run_script before writing the reader: missin
 - Everything the user would miss is still reachable: put rare things into a Command palette or Menu.
 
 ## Every view has
-- loading, empty and error states with a next step; long text cut with an ellipsis; numbers and dates aligned
+- loading (a skeleton where the content will be), empty and error states with a next step
+- room for very long and very short text: an ellipsis and min-width: 0 in rows, wrapping where people read; numbers and dates aligned, written with Intl
 - keyboard use and visible focus; names on icon buttons
 - a sensible narrow window
 - no text that explains the interface

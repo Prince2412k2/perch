@@ -116,7 +116,7 @@ export function pick(el: HTMLElement): Picked {
 
 /** `framed`: for a frame of another site, whose references must never look like those of the page around it. */
 /** What the agent wants drawn, with the things named as in its other actions. */
-export type Drawing = { say: string; marks: { kind: string; at: string; from?: string; text?: string; color?: string; points?: string }[] }[];
+export type Drawing = { say: string; marks: { kind: string; at: string; from?: string; text?: string; points?: string }[] }[];
 
 export function createPage(own: () => Element | undefined, framed = false, board?: (steps: LessonStep[]) => void) {
   const letter = (from = 0, count = 26) => String.fromCharCode(97 + from + Math.floor(Math.random() * count));
@@ -860,7 +860,7 @@ export function createPage(own: () => Element | undefined, framed = false, board
       return { say: step.say, show() {
         const el = marks[0]?.at.el(), box = el?.getBoundingClientRect();
         if (el && box && (box.top < 90 || box.bottom > innerHeight - 90)) el.scrollIntoView({ block: box.height > innerHeight * 0.7 ? 'start' : 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      }, marks: marks.map(({ mark, at, from }) => ({ kind: mark.kind as Mark['kind'], at: at.spot, ...(from && { from: from.spot }), text: mark.text, color: mark.color,
+      }, marks: marks.map(({ mark, at, from }) => ({ kind: mark.kind as Mark['kind'], at: at.spot, ...(from && { from: from.spot }), text: mark.text,
         points: mark.points?.match(/-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?/g)?.slice(0, 80).map(pair => pair.split(',').map(Number) as [number, number]) })) };
     });
     // A first step that points at nothing would only confuse. Later things may still come.

@@ -40,7 +40,9 @@ export class Declined extends Error { constructor() { super('The user declined t
 
 /** Allowing code for a task does not allow risky clicks, and the other way round. `setup` always asks. */
 export type AskKind = 'action' | 'code' | 'setup';
-export type Gate = { mode: (kind?: AskKind) => ApprovalMode; ask(title: string, detail: string, signal: AbortSignal, kind?: AskKind): Promise<boolean> };
+export type Gate = { mode: (kind?: AskKind) => ApprovalMode; ask(title: string, detail: string, signal: AbortSignal, kind?: AskKind): Promise<boolean>;
+  /** Before anything is done: waits until a message that just came in is understood, and throws if it changes the plan. */ turn?(): Promise<void>;
+  /** Gives up waiting for `work` once the plan has changed. */ unless?<T>(work: Promise<T>): Promise<T> };
 /** What the user is told about an address that takes something along. */
 export const outgoing = (url: URL, brings?: { what: string; from?: string }) => `${brings ? `The address holds “${clip(brings.what, 60)}”${brings.from ? `, read on ${brings.from}` : ''}.` : 'The address holds a lot of text.'}\n${clip(url.href, 300)}`;
 export type AgentStep = Step & { confirm?: string };
@@ -73,6 +75,7 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
   /** Runs one step and returns what was done. Throws when it could not be done. */
   async function step(item: AgentStep, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted();
+    await gate.turn?.();
     if (item.dialog !== undefined) return answer(item, signal);
     const question = asking();
     if (question) throw new Error(`${question}. The page stands still until it is answered: use the step {"dialog": "accept"} or {"dialog": "dismiss"}.`);
@@ -177,7 +180,8 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
     }
     if (item.wait !== undefined) {
       const gone = item.to === 'gone';
-      must(await host.page('wait', { for: item.wait, gone }));
+      const waited = host.page('wait', { for: item.wait, gone });
+      must(await (gate.unless?.(waited) ?? waited));
       return `waited for ${JSON.stringify(item.wait)}${gone ? ' to go' : ''}`;
     }
     if (item.scroll !== undefined) {

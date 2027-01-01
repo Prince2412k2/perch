@@ -1,6 +1,7 @@
 * { box-sizing:border-box }
-:root { --ink:#1d1a15; --white:#fffdf7; --c:#d6d2a5; --veil:#1b1a1914; color-scheme:light }
-body { margin:0; width:374px; background:var(--c); color:var(--ink); font:500 15px/1.45 ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif; -webkit-font-smoothing:antialiased }
+:root { --ink:#191919; --dim:#000000a3; --white:#fff; --mine:#191919; --mine-ink:#fff; --c:oklch(.943 .054 92); --veil:#0000000f; color-scheme:light dark }
+@media (prefers-color-scheme:dark) { :root { --ink:#f3f3f3; --dim:#ffffffb0; --white:#ffffff1f; --mine:#17181b; --mine-ink:#f3f3f3; --c:oklch(.44 .02 82); --veil:#ffffff17 } select option { background:#2b2c30 } }
+body { margin:0; width:374px; background:var(--c); color:var(--ink); font:400 15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; -webkit-font-smoothing:antialiased }
 header { display:flex; align-items:center; gap:10px; padding:16px 20px 6px; font-size:17px }
 header span { margin-left:auto; padding:4px 12px; border-radius:14px; font-size:13px; font-weight:600; background:var(--veil) }
 form,.content { padding:10px 20px 18px }
@@ -11,7 +12,7 @@ label { display:block; font-weight:600; font-size:14px; margin:15px 0 0 }
 input,select,button { display:block; border:0; border-radius:18px; background:var(--white); color:inherit; width:100%; font:inherit }
 input,select { margin-top:6px; padding:0 14px; height:46px; font-size:16px }
 select { border-right:14px solid transparent }
-input::placeholder { color:#6d6964; opacity:1 }
+input::placeholder { color:var(--dim); opacity:1 }
 :focus-visible { outline:3px solid var(--ink); outline-offset:2px }
 button { cursor:pointer; font-weight:600; min-height:44px; padding:0 14px }
 .switch { display:flex; gap:4px; padding:4px; margin-top:15px; border-radius:22px; background:var(--veil) }
@@ -20,7 +21,7 @@ button { cursor:pointer; font-weight:600; min-height:44px; padding:0 14px }
 .key { position:relative }
 .key input { padding-right:70px }
 .key button { position:absolute; right:4px; top:4px; width:auto; min-height:38px; background:transparent }
-.primary { margin-top:20px; min-height:54px; border-radius:27px; font-size:17px; font-weight:700; color:var(--white); background:var(--ink) }
+.primary { margin-top:20px; min-height:54px; border-radius:27px; font-size:17px; font-weight:700; color:var(--mine-ink); background:var(--mine) }
 .primary b { margin-left:5px }
 .reset { margin-top:8px; background:transparent }
 .reset:hover { background:var(--veil) }

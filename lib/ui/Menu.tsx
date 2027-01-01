@@ -4,9 +4,13 @@ import { functionsIn, type Site, type SiteCommand } from './App';
 import { paused } from '../site';
 import { Icon, IconButton } from './art';
 import { Tree } from './Tree';
+import { folder, rise, type Tint } from './tint';
 
 export type Tab = 'history' | 'skills' | 'tools';
-const tabs: { id: Tab; name: string }[] = [{ id: 'history', name: 'History' }, { id: 'skills', name: 'Skills' }, { id: 'tools', name: 'Tools' }];
+/** Each is a folder, with its tab between `from` and `to`. The chat is one too: its tab is the face, and always the furthest back. */
+const tabs: { id: Tab; name: string; tint: Tint; from: number; to: number }[] = [{ id: 'history', name: 'History', tint: 'done', from: 60, to: 156 }, { id: 'skills', name: 'Skills', tint: 'show', from: 148, to: 234 }, { id: 'tools', name: 'Tools', tint: 'work', from: 226, to: 308 }];
+/** How far each folder looks out behind the one before it. */
+const step = 7, top = (depth: number) => (tabs.length - depth) * step;
 
 /** The guides and tools are written for the model; these are the same in words for people. One without words shows its own name. */
 const guides: Record<string, [string, string]> = {
@@ -23,19 +27,22 @@ const uses: Record<string, [string, string]> = {
   draw: ['Draw and explain', 'Right on the page, step by step'], save_file: ['Save a file', 'To your downloads'], tabs: ['Use tabs', 'Opens, reads and closes them'], screenshot: ['Look at the page', 'The chat itself is left out'], start_design: ['Study the page', 'Before a new design'], review: ['Try a change out', 'With a real mouse and keyboard'],
 };
 
-export function Menu({ site, tab, busy, send, open, close }: { site: Site; tab: Tab; busy: boolean; send(command: SiteCommand): void; open(tab: Tab): void; close(): void }) {
+export function Menu({ site, tab, busy, width, height, send, open }: { site: Site; tab: Tab; busy: boolean; width: number; height: number; send(command: SiteCommand): void; open(tab: Tab): void }) {
+  const pile = useRef(tabs.map(item => item.id));
+  if (pile.current[0] !== tab) pile.current = [tab, ...pile.current.filter(id => id !== tab)];
+  const depth = (id: Tab) => pile.current.indexOf(id);
   const parts = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (tab !== 'history' && parts.current) parts.current.scrollTop = 0; }, [tab]);
   const learned = site.learned ?? [], off = paused(site.changes), versions = site.versions ?? [], made = functionsIn(site);
   const Entry = ({ name, about, remove, title }: { name: string; about?: string; remove?: () => void; title?: string }) => <div class="item"><div><span>{name}</span>{about && <small class="brief" title={title ?? about}>{about}</small>}</div>
     {remove && <IconButton name="close" class="small" label={`Delete ${name}`} onClick={remove}/>}</div>;
-  return <div class="sheet" role="region" aria-label="Menu">
-    <header><IconButton name="back" label="Back to chat" onClick={close}/><div class="tabs" role="tablist" ref={bar} onKeyDown={event => {
+  return <div class="folds" role="region" aria-label="Menu" style={{ '--sheet': `${top(0) + rise}px` }}>
+    {[{ id: 'chat', tint: 'rest', from: 0, to: 68 }, ...tabs].map(item => { const far = item.id === 'chat' ? tabs.length : depth(item.id as Tab), at = top(far); return <svg key={item.id} class={far ? 'fold' : 'fold front'} data-c={item.tint} width={width} height={height - at} style={{ top: `${at}px`, '--d': far }} aria-hidden="true"><path d={folder(width, height - at, item.from, item.to)}/></svg>; })}
+    <div class="tabs" role="tablist" ref={bar} onKeyDown={event => {
       const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key], at = tabs.findIndex(item => item.id === tab) + (by ?? 0);
       if (!by || !tabs[at]) return;
       event.preventDefault(); open(tabs[at]!.id); (bar.current!.children[at] as HTMLElement).focus();
-    }}>{tabs.map(item => <button type="button" role="tab" key={item.id} aria-selected={item.id === tab} tabIndex={item.id === tab ? 0 : -1} onClick={() => open(item.id)}>{item.name}
-        <svg viewBox="0 0 60 7" preserveAspectRatio="none" aria-hidden="true"><path d="M2 4.200C14 2.600 30 2.300 44 3.100c5 .300 10 .200 14-.400"/></svg></button>)}</div></header>
+    }}>{tabs.map(item => <button type="button" role="tab" key={item.id} aria-selected={item.id === tab} tabIndex={item.id === tab ? 0 : -1} style={{ left: `${item.from + 8}px`, width: `${item.to - item.from - 16}px`, top: `${top(depth(item.id))}px` }} onClick={() => open(item.id)}>{item.name}</button>)}</div>
     <div class="parts" ref={parts} role="tabpanel" aria-label={tabs.find(item => item.id === tab)!.name}>
       {tab === 'history' && (versions.length > 1 ? <Tree rows={versions} busy={busy} go={id => send({ type: 'restore', id })}/>
         : <p class="empty">Nothing is changed on this site yet. Each task that changes it shows up here, and you can go back to any of them.</p>)}
@@ -51,9 +58,10 @@ export function Menu({ site, tab, busy, send, open, close }: { site: Site; tab: 
           {made.map(item => <Entry key={item.name} name={item.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} about={item.description}/>)}</section>
         {!!site.abilities?.length && <section><h3>Always there</h3>{site.abilities.map(tool => <Entry key={tool.name} name={uses[tool.name]?.[0] ?? tool.label} about={uses[tool.name]?.[1]}/>)}</section>}</>}
     </div>
-    {tab === 'history' && !!site.changes.length && <details class="now"><summary><span>{off ? 'Changes are hidden' : `${site.changes.filter(change => change.on).length} of ${site.changes.length} ${site.changes.length === 1 ? 'change' : 'changes'} on`}</span><Icon name="next"/></summary>
+    {tab === 'history' && !!site.changes.length && <div class="foot"><details class="now"><summary><span>{off ? 'Changes are hidden' : `${site.changes.filter(change => change.on).length} of ${site.changes.length} ${site.changes.length === 1 ? 'change' : 'changes'} on`}</span><Icon name="next"/></summary>
       <div>{site.changes.map(change => <div class="item" key={change.id}>
         <label><input type="checkbox" role="switch" disabled={off || busy} checked={change.on} onChange={() => send({ type: 'toggle-change', id: change.id })}/><span>{change.name}{(change.js || change.build || !!change.functions?.length) && <small>Runs code{change.build?.libraries.length ? ` with ${change.build.libraries.map(item => item.name).join(', ')}` : ''}{change.functions?.length ? `, adds ${change.functions.map(item => item.name).join(', ')}` : ''}</small>}</span></label>
-        <IconButton name="close" class="small" label={`Delete ${change.name}`} disabled={busy} onClick={() => send({ type: 'remove-change', id: change.id })}/></div>)}</div></details>}
+        <IconButton name="close" class="small" label={`Delete ${change.name}`} disabled={busy} onClick={() => send({ type: 'remove-change', id: change.id })}/></div>)}</div></details>
+      <IconButton name={off ? 'hidden' : 'eye'} label={off ? 'Show my changes' : 'Show original site'} aria-pressed={!off} onClick={() => send({ type: 'toggle-all', id: '' })}/></div>}
   </div>;
 }

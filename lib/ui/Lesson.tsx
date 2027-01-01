@@ -1,24 +1,21 @@
-// Perch at the board: its face leaves the chat, flies to what it talks about, says a sentence in a bubble beside it and draws
+// Perch at the board: its face leaves the chat, flies to what it talks about, says a sentence on a card beside it and draws
 // on the page. It lies over the page in the chat's own sealed layer: the site cannot see it, no click is caught by it, and
 // nothing of the site changes. The flight in an arc was inspired by Clicky (github.com/farzaa/clicky); the code is our own.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { clamp, IconButton, reduced } from './art';
 import { createFace } from './face';
-import { colours } from './paint';
 import { plain } from './plain';
 
 export type MarkKind = 'circle' | 'box' | 'underline' | 'highlight' | 'arrow' | 'label' | 'number' | 'path';
 type Rect = { x: number; y: number; w: number; h: number };
 /** Where a mark belongs right now, in the window; nothing once it has left the page. */
 export type Spot = () => Rect | undefined;
-export type Mark = { kind: MarkKind; at: Spot; from?: Spot; text?: string; color?: string; /** From the corner of what it belongs to, in pixels. */ points?: [number, number][] };
+export type Mark = { kind: MarkKind; at: Spot; from?: Spot; text?: string; /** From the corner of what it belongs to, in pixels. */ points?: [number, number][] };
 export type LessonStep = { say: string; marks: Mark[]; /** Brings it into view. */ show(): void };
 
-const size = 56, paints: Record<string, string> = { tomato: '#c81e1e', apples: '#4f8a2c', pottery: '#dd7a35', basil: '#98a02c' };
+const size = 56;
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 
-/** A hand that is never quite steady, but always in the same way for the same mark. */
-const hand = (seed: number) => (i: number) => { const value = Math.sin((seed + 1) * 127.1 + i * 311.7) * 43758.5453; return (value - Math.floor(value)) * 2 - 1; };
 type Point = [number, number];
 const n = (value: number) => value.toFixed(1);
 /** Through the middle of each pair of points, so that no corner shows. */
@@ -26,20 +23,16 @@ function smooth(points: Point[]) {
   const [first, ...rest] = points;
   return `M${n(first![0])} ${n(first![1])}` + rest.map(([x, y], i) => { const after = rest[i + 1]; return after ? `Q${n(x)} ${n(y)} ${n((x + after[0]) / 2)} ${n((y + after[1]) / 2)}` : `L${n(x)} ${n(y)}`; }).join('');
 }
-/** The strokes of a mark, in the order a hand would make them. */
-export function strokesOf(kind: MarkKind, box: Rect, seed: number, from?: Point, points?: Point[]): string[] {
-  const off = hand(seed), { x, y, w, h } = box;
-  if (kind === 'circle') {
-    const rx = w / 2 + 9 + Math.min(16, w * 0.07), ry = h / 2 + 8 + Math.min(12, h * 0.16), many = 30;
-    // Once around and a little over, not quite meeting where it began.
-    return [smooth(Array.from({ length: many + 1 }, (_, i) => { const angle = -2.25 + i / many * (Math.PI * 2 + 0.55), out = 1 + i / many * 0.07 + off(i >> 2) * 0.018; return [x + w / 2 + Math.cos(angle) * rx * out, y + h / 2 + Math.sin(angle) * ry * out] as Point; }))];
-  }
-  if (kind === 'box') {
-    const a = x - 7, b = y - 6, c = x + w + 7, d = y + h + 6, r = Math.min(9, h / 2, w / 2);
-    return [`M${n(a + off(1) * 2)} ${n(b + r)}L${n(a + off(2) * 2)} ${n(d - r)}Q${n(a)} ${n(d)} ${n(a + r)} ${n(d + off(3) * 2)}L${n(c - r)} ${n(d + off(4) * 2)}Q${n(c)} ${n(d)} ${n(c + off(5) * 2)} ${n(d - r)}L${n(c + off(6) * 2)} ${n(b + r)}Q${n(c)} ${n(b)} ${n(c - r)} ${n(b + off(7) * 2)}L${n(a + r)} ${n(b + off(8) * 2)}Q${n(a - 1)} ${n(b)} ${n(a - 2)} ${n(b + r + 5)}`];
-  }
-  if (kind === 'underline') return [`M${n(x - 3)} ${n(y + h + 4 + off(1))}Q${n(x + w * 0.45)} ${n(y + h + 1 + off(2) * 2)} ${n(x + w + 4)} ${n(y + h + 4 + off(3))}`, ...(w > 50 ? [`M${n(x + w * 0.96)} ${n(y + h + 9)}Q${n(x + w * 0.5)} ${n(y + h + 7)} ${n(x + w * 0.2)} ${n(y + h + 10.5)}`] : [])];
-  if (kind === 'highlight') { const rows = Math.max(1, Math.min(6, Math.round(h / 34))), tall = h / rows; return Array.from({ length: rows }, (_, i) => `M${n(x - 3)} ${n(y + tall * (i + 0.55) + off(i) * 1.5)}L${n(x + w + 3)} ${n(y + tall * (i + 0.5) + off(i + 9) * 1.5)}`); }
+/** The strokes of a mark: plain and even, with round ends. */
+export function strokesOf(kind: MarkKind, box: Rect, from?: Point, points?: Point[]): string[] {
+  const { x, y, w, h } = box;
+  const frame = (pad: number, corner: number) => { const a = x - pad, b = y - pad, c = x + w + pad, d = y + h + pad, r = Math.min(corner, (c - a) / 2, (d - b) / 2);
+    return `M${n(a + r)} ${n(b)}H${n(c - r)}A${n(r)} ${n(r)} 0 0 1 ${n(c)} ${n(b + r)}V${n(d - r)}A${n(r)} ${n(r)} 0 0 1 ${n(c - r)} ${n(d)}H${n(a + r)}A${n(r)} ${n(r)} 0 0 1 ${n(a)} ${n(d - r)}V${n(b + r)}A${n(r)} ${n(r)} 0 0 1 ${n(a + r)} ${n(b)}`; };
+  // A circle around something wide is a pill: an oval would cut through its corners or reach far over its neighbours.
+  if (kind === 'circle') return [frame(8, 999)];
+  if (kind === 'box') return [frame(6, 10)];
+  if (kind === 'underline') return [`M${n(x)} ${n(y + h + 4)}H${n(x + w)}`];
+  if (kind === 'highlight') return [`${frame(4, 10)}Z`];
   if (kind === 'arrow') {
     const middle: Point = [x + w / 2, y + h / 2], start = from ?? [x - 90, y - 60], dx = middle[0] - start[0], dy = middle[1] - start[1], long = Math.hypot(dx, dy) || 1;
     // It stops just short of the edge of what it points at.
@@ -172,30 +165,26 @@ export function Lesson({ steps, home, end }: { steps: LessonStep[]; /** Where th
   }, []);
 
   let delay = 0.12;
-  const dark = matchMedia('(prefers-color-scheme: dark)').matches, tags: preact.JSX.Element[] = [];
+  const tags: preact.JSX.Element[] = [];
   const drawn = here && boxes.map(({ mark, box, from }, i) => {
     if (!box) return;
-    const colour = paints[mark.color ?? ''] ?? (mark.kind === 'highlight' ? paints.basil! : paints.tomato!);
     const edge = { x: spot.face.x, y: spot.face.y }, middle = { x: box.x + box.w / 2, y: box.y + box.h / 2 }, far = Math.hypot(middle.x - edge.x, middle.y - edge.y) || 1;
     const start: Point = from ? [from.x + from.w / 2, from.y + from.h / 2] : [edge.x + (middle.x - edge.x) / far * (size / 2 + 9), edge.y + (middle.y - edge.y) / far * (size / 2 + 9)];
-    const paths = strokesOf(mark.kind, box, i, start, mark.points), begins = delay;
+    const paths = strokesOf(mark.kind, box, start, mark.points), begins = delay;
     delay += paths.length ? 0.55 : 0.2;
     if (mark.kind === 'number' || mark.text) {
       const number = mark.kind === 'number', x = number ? box.x - 8 : mark.kind === 'arrow' && from ? start[0] : box.x + box.w / 2, above = box.y > 54;
       const y = number ? box.y - 6 : mark.kind === 'arrow' && from ? start[1] + 20 : above ? box.y - 22 : box.y + box.h + 22;
-      tags.push(<span key={`${at}-${i}`} class={number ? 'tag number' : 'tag'} style={{ left: `${number ? clamp(x, 14, innerWidth - 14) : clamp(x, 70, Math.max(70, innerWidth - 70))}px`, top: `${y}px`, '--paint': colour, '--wait': `${begins + (number ? 0 : 0.45)}s` }}>{mark.text || i + 1}</span>);
+      tags.push(<span key={`${at}-${i}`} class={number ? 'tag number' : 'tag'} style={{ left: `${number ? clamp(x, 14, innerWidth - 14) : clamp(x, 70, Math.max(70, innerWidth - 70))}px`, top: `${y}px`, '--wait': `${begins + (number ? 0 : 0.45)}s` }}>{mark.text || i + 1}</span>);
     }
-    return <g key={`${at}-${i}`} class={`mark-${mark.kind}`} style={{ '--paint': colour, ...(mark.kind === 'highlight' && { '--thick': `${Math.max(12, box.h / paths.length * 0.84).toFixed(1)}px` }) }} filter="url(#perch-dry)">
-      {/* The filter reaches only as far as the shape's own box, which a straight line has none of. */}
-      <rect x={box.x - 12} y={box.y - 12} width={box.w + 24} height={box.h + 24} fill="none"/>
-      {paths.map((path, k) => { const style = { '--wait': `${begins + k * (mark.kind === 'highlight' ? 0.14 : 0.4)}s` }; return <g key={k} style={style}>{mark.kind !== 'highlight' && <path class="under" pathLength={1} d={path}/>}<path class="stroke" pathLength={1} d={path}/>{mark.kind !== 'highlight' && <path class="hairs" d={path} transform="translate(1.100 1.300)"/>}</g>; })}</g>;
+    return <g key={`${at}-${i}`} class={`mark-${mark.kind}`}>{paths.map((path, k) => <path key={k} class="stroke" pathLength={1} d={path} style={{ '--wait': `${begins + k * 0.4}s` }}/>)}</g>;
   });
-  const last = at === steps.length - 1, [light, night] = colours.calm;
+  const last = at === steps.length - 1;
   return <div class="lesson">
-    <svg class="board" aria-hidden="true"><defs><filter id="perch-dry" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency=".55 .09" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="3.200"/></filter></defs>{drawn}</svg>
+    <svg class="board" aria-hidden="true">{drawn}</svg>
     {tags}
-    <div class="buddy" ref={buddy} aria-hidden="true"><div class="head" style={{ background: dark ? night : light }}/></div>
-    {!leaving && <div class={`tells${here ? '' : ' waits'}${spot.flip ? ' flip' : ''}`} ref={bubble} role="dialog" aria-label={steps.length > 1 ? `Step ${at + 1} of ${steps.length}` : 'Perch explains'} style={{ left: `${spot.bubble.x}px`, top: `${spot.bubble.y}px` }}
+    <div class="buddy" ref={buddy} aria-hidden="true"><div class="head" data-c="show"/></div>
+    {!leaving && <div class={`tells${here ? '' : ' waits'}${spot.flip ? ' flip' : ''}`} data-c="show" ref={bubble} role="dialog" aria-label={steps.length > 1 ? `Step ${at + 1} of ${steps.length}` : 'Perch explains'} style={{ left: `${spot.bubble.x}px`, top: `${spot.bubble.y}px` }}
       onPointerEnter={() => { over.current = true; }} onPointerLeave={() => { over.current = false; }}>
       <p aria-hidden="true">{words.slice(0, typed)}<span>{words.slice(typed)}</span></p><p class="sr" role="status">{here ? words : ''}</p>
       <footer>{!alone && <small>{at + 1} of {steps.length}</small>}{!alone && <IconButton name="close" label="End the lesson" onClick={finish}/>}

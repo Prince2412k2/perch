@@ -53,7 +53,7 @@ await test('the page shows that it is being worked on, and where; pictures do no
   assert.equal(await shown(), null);
   play(act({ hover: '300,200' }), async () => { await held; return { tool: 'screenshot', args: {} }; }, ({ request }) => { sent = JSON.stringify(request.messages); return new Promise(done => setTimeout(() => done({ text: 'All seen.' }), 900)); });
   await say(page, 'point at it'); await until('the pointer', async () => (await shown())?.at === 'translate(300px, 200px)');
-  assert.equal((await shown()).text, 'Perch', 'no second notice while the chat is open');
+  assert.equal((await shown()).text, '', 'no second notice while the chat is open');
   await press(page, 'Close chat'); await until('the notice', async () => /is working hereStop/.test((await shown())?.text));
   if (process.env.SHOTS) { await page.waitForTimeout(900); await page.screenshot({ path: `${process.env.SHOTS}/working.png` }); }
   // The page below can still be used.

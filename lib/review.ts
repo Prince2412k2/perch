@@ -82,7 +82,7 @@ Answer in this form and nothing else:
 VERDICT: SHIP or REVISE
 SEEN: one sentence: what it is, and what draws the eye first.
 Then, only for REVISE, at most six numbered points, the most damaging first. Each names the place, what is wrong for this user, and what to do instead, concretely enough to build. Prefer removing to adding. Say so if the direction itself is wrong and the parts must be rebuilt.
-REVISE when the result borrows the look of a chat assistant (message bubbles, a cartoon face, a floating chat-like window) that the user did not ask for. REVISE when the user's request or an earlier complaint of theirs is not met, a test failed, something is visibly broken, or it is the old page in new colors. SHIP when what remains is a matter of taste.`,
+REVISE when the result borrows the look of a chat assistant (message bubbles, a cartoon face, a floating chat-like window) that the user did not ask for. REVISE when the user's request or an earlier complaint of theirs is not met, a test failed, something is visibly broken, or it is the old page in new colors. REVISE when it is cluttered, uneven or decorated without the user asking for it. Never ask for more character, color or novelty than the user did. SHIP when what remains is a matter of taste.`,
   text: [`What the user said, oldest first:\n${asked || '(unknown)'}`, `The brief:\n${brief || '(none was written)'}`, ...(before ? [`Points of the previous review; check whether they are really solved:\n${before}`] : []),
     `Test drive and measurements:\n${seen.report}`, seen.shots.length ? `Screenshots, in order: ${seen.shots.map((item, i) => `${i + 1}. ${item.name}`).join('; ')}` : 'There are no screenshots; judge from the report only.'].join('\n\n'),
 });

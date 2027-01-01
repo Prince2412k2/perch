@@ -10,6 +10,7 @@ import { encode } from './picture';
 import { redact } from './input';
 import { carriesData } from './risk';
 import type { Guard } from './guard';
+import { Turned } from './steer';
 import { unpackCopy, type Unpack } from './unpack';
 import { addedLines, type Drawing, type Upload } from './page';
 import { kitFiles, kitTypes } from './kit';
@@ -112,7 +113,7 @@ export function makeTools(options: Options) {
   const define = (name: string, label: string, description: string, parameters: object,
     execute: (args: any, signal: AbortSignal) => Promise<ReturnType<typeof say> | { content: any[]; details: {}; isError?: boolean }>): AgentTool<any> => ({
     name, label, description, parameters: parameters as any, executionMode: 'sequential',
-    execute: (_id, args, signal) => guard(signal, execute(args, signalOr(signal)).catch(error => { if (error instanceof Declined) trace.declined = true; throw error; })),
+    execute: (_id, args, signal) => guard(signal, (async () => { await gate.turn?.(); return execute(args, signalOr(signal)); })().catch(error => { if (error instanceof Declined || error instanceof Turned) trace.declined = true; throw error; })),
   });
 
   /** Bundled code is taken apart the first time someone wants to look into it. */
@@ -167,13 +168,22 @@ export function makeTools(options: Options) {
   }
 
   async function script(code: string, args: unknown, signal: AbortSignal, learn = true) {
-    let declined = false;
+    let declined = false, turned = false;
+    /** Ends the script itself: code that catches errors must not go on with an old plan. */
+    const off = new AbortController(), until = AbortSignal.any([signal, off.signal]);
     const unit = { steps: [] as string[], code };
     if (learn) trace.units.push(unit);
     const did: string[] = [];
     const result = await runScript({
-      code, args, signal, onLog: line => options.activity(line),
+      code, args, signal: until, onLog: line => options.activity(line),
       call: async (name, arg) => {
+        if (turned) throw new Turned();
+        try { return await called(name, arg); }
+        catch (error) { if (error instanceof Turned) { turned = trace.declined = true; off.abort(error); } throw error; }
+      },
+    }).catch(error => { if (!turned || signal.aborted) throw error; return { error: 'stopped between two steps, because the user sent a message that changes the plan. It follows.', logs: [] as string[] } as Awaited<ReturnType<typeof runScript>>; });
+    async function called(name: string, arg: any): Promise<unknown> {
+        await gate.turn?.();
         if (/^(query|text|markdown)$/.test(name)) unit.steps.push('read');
         if (name === 'query') return host.page('query', arg);
         if (name === 'text') return host.page('read', { what: 'text', ...arg });
@@ -210,17 +220,16 @@ export function makeTools(options: Options) {
           if (error instanceof Declined) declined = trace.declined = true;
           throw error;
         }
-      },
-    });
+    }
     const parts = [
       // What it did before it failed must not be done twice.
-      result.error ? `The script failed: ${result.error}${did.length ? `\nDone before that, so do not repeat it:\n${did.slice(-25).map(item => `- ${item.slice(0, 160)}`).join('\n')}` : ''}` : `Returned: ${JSON.stringify(result.value ?? null).slice(0, 6000)}`,
+      result.error ? `The script ${turned ? 'was' : 'failed:'} ${result.error}${did.length ? `\nDone before that, so do not repeat it:\n${did.slice(-25).map(item => `- ${item.slice(0, 160)}`).join('\n')}` : ''}` : `Returned: ${JSON.stringify(result.value ?? null).slice(0, 6000)}`,
       ...(result.logs.length ? [`Log:\n${result.logs.join('\n').slice(0, 3000)}`] : []),
       ...(host.input?.dialog() ? [`The page is asking: ${JSON.stringify(host.input.dialog()!.message)}. Answer with the step dialog.`] : []),
       ...(host.news?.() ?? []),
       await host.page('changes').catch(() => ''),
     ];
-    return { text: parts.join('\n\n'), failed: !!result.error, declined };
+    return { text: parts.join('\n\n'), failed: !!result.error && !turned, declined };
   }
 
   const writable = (path: string) => {
@@ -357,6 +366,8 @@ export function makeTools(options: Options) {
         const lost = named.filter(path => !assets[path]);
         const change: Change = { ...next, id: before?.id ?? uid(), on: true, at: Date.now(), ...(Object.keys(assets).length && { assets }) };
         if (compiled || before?.build) await sites.builds!.set(change.id, compiled);
+        // Plain css gets a short check instead of a review: what reads or fits worse than before is said at once.
+        const plain = !!options.design && !hasCode(change) && change.css.length > 120, earlier = plain ? await host.page('audit').catch(() => undefined) : undefined;
         // Saving something means wanting to see it, so a site shown in its original form changes back.
         await sites.set(place, [...rest.map(({ paused: _, ...other }) => other), change]);
         if (files && !compiled) {
@@ -369,6 +380,11 @@ export function makeTools(options: Options) {
         const counts = change.inserts.length ? await host.page('matches', { selectors: change.inserts.map(insert => insert.selector) }) : [];
         const missing = change.inserts.filter((_, i) => !(counts[i]! > 0)).map(insert => insert.selector);
         let report = '', broken = false;
+        if (earlier) {
+          await new Promise(done => setTimeout(done, 350));
+          const before = new Set(earlier.findings.map(item => item.text)), worse = (await host.page('audit').catch(() => earlier)).findings.filter(item => !before.has(item.text)).slice(0, 8);
+          report = worse.length ? `\nMeasured on this view, and new with this change:\n${worse.map(item => `- ${item.text}`).join('\n')}\nFix these in the same css.` : '\nMeasured on this view: nothing got worse.';
+        }
         if (hasCode(change)) {
           await new Promise(done => setTimeout(done, 700));
           const mine = (await running()).find(item => item.name === change.name);
@@ -562,7 +578,7 @@ export function makeTools(options: Options) {
         kind: { type: 'string', enum: ['circle', 'box', 'underline', 'highlight', 'arrow', 'number', 'label', 'path'], description: 'circle and box: around it. arrow: to it, from you or from "from". number: a small numbered badge on it. label: only its text. path: a free line along "points"' },
         at: { ...text, description: 'What it belongs to: a reference, a visible name, words on the page, a CSS selector, or a point "x,y" of the screenshot' },
         from: { ...text, description: 'With arrow: where it starts, if it joins two things' }, text: { ...text, description: 'One to four words written beside it' },
-        points: { ...text, description: 'With path: "x,y x,y …" in pixels from the top left corner of what it belongs to' }, color: { type: 'string', enum: ['tomato', 'apples', 'pottery', 'basil'] },
+        points: { ...text, description: 'With path: "x,y x,y …" in pixels from the top left corner of what it belongs to' },
       }, ['kind', 'at']) } }, ['say', 'marks']) } }, ['steps']),
     async (args: { steps: Drawing }) => {
       const steps = args.steps.slice(0, 8).map(step => ({ say: String(step.say ?? '').slice(0, 320), marks: (step.marks ?? []).slice(0, 5).map(mark => ({ ...mark, at: String(mark.at), ...(mark.text && { text: String(mark.text).slice(0, 40) }) })) })).filter(step => step.say && step.marks.length);

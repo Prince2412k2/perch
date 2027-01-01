@@ -1,9 +1,9 @@
-// New in 1.4: dropped files that can be used as they are, reasons and steps in words, the menu with its tree, the small popups
-// and the glow of the picker. With SHOTS=<folder> it also leaves pictures.
+// The card and what lies on it: dropped files that can be used as they are, reasons and steps in words, the folders of the menu
+// with the tree, the small popups and what the picker marks. With SHOTS=<folder> it also leaves pictures.
 import { deflateSync, crc32 } from 'node:zlib';
 import { has, idle, launch, model, press, say, ui, until } from './harness.mjs';
 const app = await launch(), shots = process.env.SHOTS, mode = process.env.DARK ? 'dark' : 'light';
-setTimeout(() => process.exit(1), 85_000).unref();
+setTimeout(() => process.exit(1), 95_000).unref();
 const page = await app.context.newPage(); await page.setViewportSize({ width: 1100, height: 760 });
 await app.connect(); await page.goto('http://shop.test/story');
 await until('bar', () => ui(page, root => root.querySelector('.hit')?.title === 'Ask Perch')); await page.waitForTimeout(200);
@@ -80,6 +80,15 @@ await step('history', async () => {
   check('every tool has words', !await ui(page, root => [...root.querySelectorAll('.parts .item span')].some(item => /_/.test(item.textContent))));
   await press(page, 'Back to chat');
 });
+await step('a quick restyle is measured', async () => {
+  const told = []; const hear = input => { told.push(input.last); };
+  const sloppy = { tool: 'customize', args: { action: 'save', name: 'Sloppy box', inserts: [{ selector: 'main', position: 'prepend', html: '<div class="sl"><h2 class="wash">Hello there</h2><div class="sl bar">A box in a box</div><div class="halo">Glow</div></div>' }],
+    css: '.sl{border:1px solid #999;box-shadow:0 8px 30px rgba(0,0,0,.2);border-radius:12px;padding:20px;background:#fff;color:#222}.bar{border:0;border-left:5px solid #36c}.wash{background:linear-gradient(90deg,#c00,#00c);-webkit-background-clip:text;background-clip:text;color:transparent}.halo{box-shadow:0 0 18px #3366ff;border-radius:8px;padding:12px}' } };
+  play(sloppy, input => { hear(input); return css('Calm text', 'body{line-height:1.6!important;max-width:1000px!important;margin:0 auto!important;padding:16px!important;font-family:system-ui,sans-serif!important}'); }, input => { hear(input); return { tool: 'customize', args: { action: 'remove', name: 'Sloppy box' } }; }, { tool: 'customize', args: { action: 'remove', name: 'Calm text' } }, { text: 'Tried it and took it back.' });
+  await say(page, 'try a box'); await has(page, 'took it back'); await idle(page);
+  for (const part of ['A border and a soft shadow on the same box', 'A colored bar', 'A colored glow', 'Text filled with a gradient', 'A card inside a card']) check(`it is told: ${part}`, told[0]?.includes(part), told[0]?.slice(0, 900));
+  check('and what is fine is said to be fine', /nothing got worse/.test(told[1] ?? ''), told[1]?.slice(0, 600));
+});
 await step('popups', async () => {
   await ui(page, root => root.querySelector('.model').click()); await until('models', () => ui(page, root => root.querySelectorAll('.models [role=option]').length > 1)); await shot('9-model');
   const inside = name => ui(page, (root, name) => { const a = root.querySelector(name).getBoundingClientRect(), b = root.querySelector('.in').getBoundingClientRect(), c = root.querySelector('.bar').getBoundingClientRect(); return a.left >= b.left && a.right <= b.right && a.bottom <= c.top - 3; }, name);
@@ -92,20 +101,20 @@ await step('popups', async () => {
 await step('picker', async () => {
   await page.evaluate(() => { const frame = document.createElement('iframe'); frame.id = 'inner'; frame.style.cssText = 'width:300px;height:80px;display:block'; document.querySelector('main').prepend(frame); });
   await press(page, 'Select something on the page'); await page.waitForTimeout(400);
-  const ring = () => ui(page, root => { const el = root.querySelector('.ring.hover'); if (!el) return; const b = el.getBoundingClientRect(), s = getComputedStyle(el); return { x: b.x + 3, y: b.y + 3, w: b.width - 6, h: b.height - 6, seen: s.opacity === '1' && s.boxShadow !== 'none', name: el.textContent }; });
+  const ring = () => ui(page, root => { const el = root.querySelector('.ring.hover'); if (!el) return; const b = el.getBoundingClientRect(), s = getComputedStyle(el); return { x: b.x + 3, y: b.y + 3, w: b.width - 6, h: b.height - 6, seen: s.opacity === '1' && parseFloat(s.borderWidth) === 2, name: el.textContent }; });
   const same = (a, el) => !!a && a.seen && Math.abs(a.x - el.x) < 1 && Math.abs(a.y - el.y) < 1 && Math.abs(a.w - el.width) < 1;
   const box = name => page.evaluate(name => { const b = document.querySelector(name).getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; }, name);
   for (const name of ['h1', 'li', '#inner', 'p b']) {
     const there = await box(name); await page.mouse.move(there.x + Math.min(20, there.width / 2), there.y + there.height / 2); await page.waitForTimeout(60);
-    const glow = await ring(); check(`${name} glows before the click`, same(glow, there), { glow, there }); if (name === 'h1') await shot('11-picker', false);
+    const glow = await ring(); check(`${name} is marked before the click`, same(glow, there), { glow, there }); if (name === 'h1') await shot('11-picker', false);
   }
   const there = await box('p b'); await page.mouse.click(there.x + 10, there.y + there.height / 2); await until('picked', () => ui(page, root => /1 selected/.test(root.querySelector('.toolbar').textContent)));
-  check('the click took what glowed', await ui(page, (root, x) => [...root.querySelectorAll('.ring')].every(el => Math.abs(el.getBoundingClientRect().x + 3 - x) < 1), there.x));
+  check('the click took what was marked', await ui(page, (root, x) => [...root.querySelectorAll('.ring')].every(el => Math.abs(el.getBoundingClientRect().x + 3 - x) < 1), there.x));
   const frame = await box('#inner'); await page.mouse.click(frame.x + 20, frame.y + 20); await until('frame', () => ui(page, root => /2 selected/.test(root.querySelector('.toolbar').textContent))); check('a frame can be taken', true);
   // The page moves under a mouse that rests.
   const h = await box('h1'); await page.mouse.move(h.x + 10, h.y + 10); await page.evaluate(() => document.querySelector('#inner').remove()); await page.waitForTimeout(400);
   const under = await page.evaluate(([x, y]) => { const el = document.elementsFromPoint(x, y).find(item => item.localName !== 'any-bot' && item !== document.documentElement), b = el.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width }; }, [h.x + 10, h.y + 10]);
-  check('the glow follows when the page moves', same(await ring(), under), { ring: await ring(), under }); await press(page, 'Cancel');
+  check('the mark follows when the page moves', same(await ring(), under), { ring: await ring(), under }); await press(page, 'Cancel');
 });
 await step('asking', async () => {
   await page.goto('http://shop.test/mail'); await until('chat', () => ui(page, root => !!root.querySelector('.composer'))); play({ tool: 'act', say: 'Shop mails are the ones to go, so I’m removing that one.', args: { steps: [{ click: 'Delete', confirm: 'Delete 1 mail from your inbox' }] } }, { text: 'Okay, I left everything as it was.' });

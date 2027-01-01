@@ -378,7 +378,7 @@ await test('nothing lies over the buttons of the chat, and its empty top still m
   await calm(); assert.deepEqual(await covered(), []);
   await press(page, 'More options'); await page.waitForTimeout(500); assert.deepEqual(await covered(), []); await press(page, 'Fewer options');
   // With the mouse itself, not through code.
-  await page.mouse.click(...await middle('Menu')); await until('menu', () => ui(page, root => !!root.querySelector('.sheet [role=tablist]'))); await page.waitForTimeout(400); await page.mouse.click(...await middle('Back to chat'));
+  await page.mouse.click(...await middle('Menu')); await until('menu', () => ui(page, root => !!root.querySelector('.folds [role=tablist]'))); await page.waitForTimeout(400); await page.mouse.click(...await middle('Back to chat'));
   await page.mouse.click(...await middle('Make it bigger')); await until('large', () => ui(page, root => root.querySelector('.shell.big.settled') && [...root.querySelectorAll('button')].some(item => item.title === 'Make it smaller')));
   assert.deepEqual(await covered(), []); await page.mouse.click(...await middle('Make it smaller')); await until('small', () => ui(page, root => !!root.querySelector('.shell.settled:not(.big)')));
   const left = () => ui(page, root => root.querySelector('.shell').getBoundingClientRect().left), from = await left(), [x, y] = await middle('Menu');
@@ -609,13 +609,13 @@ await test('a design takes one call to start, one to write and test, and its gui
   const review = { tool: 'review', args: { name: 'Quick board', flows: [{ name: 'see it', steps: [{ wait: 'Hello' }], expect: ['Hello'] }] } };
   let turns = 0, i = 0;
   const steps = [{ tool: 'start_design', args: { name: 'Quick board' } },
-    ({ request }) => { const all = whole(request); for (const part of [/Finding a design direction/, /type RowProps/, /IconName: search/, /Saved on this site: /, /is new; its files go to \/mods\/quick-board/, /nav\.side/, /data:image\/jpeg/]) assert.match(all, part);
+    ({ request }) => { const all = whole(request); for (const part of [/# Clean interfaces/, /type RowProps/, /IconName: search/, /Saved on this site: /, /is new; its files go to \/mods\/quick-board/, /nav\.side/, /data:image\/jpeg/]) assert.match(all, part);
       return { tool: 'write_file', args: { files: [{ path: path('brief.md'), content: 'For: a buyer' }, { path: path('main.tsx'), content: code('Broken').replace('</p>', '') }], apply: 'Quick board' }, also: [review] }; },
     ({ request, text: flat }) => { const [a, b] = request.messages.slice(-2).map(flat); assert.match(a, /Wrote [^]*could not be applied: [^]*main\.tsx:2/); assert.match(b, /Not reviewed/);
       return { tool: 'write_file', args: { files: [{ path: path('main.tsx'), content: code('Hello') }], apply: 'Quick board' }, also: [review] }; },
     ({ request }) => { const all = whole(request); assert.match(all, /Saved and applied/); assert.match(all, /PASSED/); return { text: 'Quick and done.' }; },
     { tool: 'start_design', args: { name: 'Quick board' } },
-    ({ request }) => { assert.equal(count(request, 'Finding a design direction'), 1); assert.equal(count(request, 'type RowProps'), 1); assert.match(whole(request), /The files of [^]*<p>Hello<\/p>/);
+    ({ request }) => { assert.equal(count(request, '# Clean interfaces'), 1); assert.equal(count(request, 'type RowProps'), 1); assert.match(whole(request), /The files of [^]*<p>Hello<\/p>/);
       return { tool: 'edit_file', args: { edits: [{ path: path('main.tsx'), old: 'Hello', new: 'Bye' }, { path: path('brief.md'), old: 'nowhere', new: 'x' }] } }; },
     ({ last }) => { assert.match(last, /Nothing was changed. This occurs 0 times in \/mods\/quick-board\/brief\.md/); return { text: 'Left as it was.' }; }];
   model(input => { if (/demanding product designer/.test(JSON.stringify(input.request.messages[0]))) return { text: 'VERDICT: SHIP' }; turns++; const step = steps[Math.min(i++, steps.length - 1)]; return typeof step === 'function' ? step(input) : step; });

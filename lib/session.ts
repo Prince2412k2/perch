@@ -19,6 +19,7 @@ import { designing, instructions, learnRequest, reviewRequest } from './prompt';
 import { encode, resize } from './picture';
 import type { ApprovalMode } from './risk';
 import { clip, isRef } from './page';
+import { aside as told, instead, situation, steering, Turned, verdictFrom, type Verdict } from './steer';
 import { makeTools, type Sites, type Trace } from './tools';
 
 export type Line = { id: number; kind: 'user' | 'text' | 'tool' | 'note' | 'error' | /** Said while working: what it is after, in a sentence. */ 'why'; text: string; title?: string; state?: 'running' | 'ok' | 'failed'; /** How long a tool took. */ ms?: number; /** The site it was on or went to, if the title names it. */ site?: string; /** Thumbnails, JPEG in base64. */ images?: string[] };
@@ -36,18 +37,24 @@ export type View = {
   account?: { provider: string; model: string };
   /** Small for a moment, so that the agent sees the page. */
   aside?: boolean;
+  /** Jobs that wait for the one under way, the next one first. */
+  queue?: { id: string; text: string }[];
   /** How the last words should make the face look. */
   feeling?: Feeling;
 };
 export type Command =
   | { type: 'image'; image: Picture; /** The picture itself, as it was given. */ file?: Given } | { type: 'file'; file: Given } | { type: 'send'; text: string } | { type: 'stop' } | { type: 'continue' } | { type: 'clear' }
+  | { type: 'queue'; id: string; do: 'remove' | 'start' }
   | { type: 'decide'; id: number; choice: 'once' | 'task' | 'no' }
   | { type: 'ui'; patch: Partial<Pick<View, 'draft' | 'panel' | 'mode' | 'consent' | 'attachments' | 'images' | 'files' | 'aside'>> };
 
 /** What the user asked for last. What is saved for it is one version of a site. */
 type Task = { id: string; goal: string };
+/** A message with all that came along, as it was sent. `line` is where the chat shows it. */
+type Sent = { id: string; text: string; attachments: Attachment[]; images: Picture[]; files: Omit<Given, 'text' | 'data'>[]; shown: Omit<Line, 'id'>; line?: number };
 type Prompt = Exclude<Extract<Message, { role: 'user' }>['content'], string>;
-type Saved = Omit<View, 'activity' | 'partial' | 'approval' | 'account' | 'aside' | 'feeling' | 'thought'> & { task?: Task; messages: AgentMessage[]; at: number; resumes: number; allowed?: AskKind[] };
+type Saved = Omit<View, 'activity' | 'partial' | 'approval' | 'account' | 'aside' | 'feeling' | 'thought'> & { task?: Task; messages: AgentMessage[]; at: number; resumes: number; allowed?: AskKind[];
+  /** Messages in line, and those that the agent had not taken in yet. */ waiting?: Sent[]; unread?: Sent[]; /** The job was already called off: only what is next in line may go on. */ over?: 'next' | 'stop' };
 const interrupted = 'Interrupted: the page or the extension reloaded while this ran. It may or may not have taken effect. ' +
   'Read the page to see what happened before doing it again.';
 const yes = /^(y|yes|yep|ok|okay|sure|confirm|approve|allow|go ahead|do it|yes please)[.! ]*$/i;
@@ -189,6 +196,10 @@ export function createSession(options: {
   let task: Task | undefined;
   /** The site it is on, as the steps call it. */
   let here = '';
+  /** What the run under way has done. */
+  let doing: Trace | undefined;
+  /** Words that were answered during a run, for the conversation after it. */
+  let aftermath: AgentMessage[] = [];
   let resumes = 0, nextLine = 1, nextApproval = 1, hidden = false, halted = false;
   const allowed = new Set<AskKind>();
   /** Files that were given are at hand for as long as the conversation lasts. They belong to no site. */
@@ -216,14 +227,27 @@ export function createSession(options: {
     const page = url?.origin !== origin ? undefined : redact(url.href) === url.href ? url.href : url.origin + url.pathname;
     await options.sites.set(origin, changes, { ...(task && { task: task.id, label: clip(task.goal.replace(/\s+/g, ' ').trim(), 140) }), ...(page && { page }) });
   } };
-  let settle: ((choice: 'once' | 'task' | 'no') => void) | undefined;
+  let settle: ((choice: 'once' | 'task' | 'no' | 'void') => void) | undefined;
+  /** From a message to the last job that came of it. */
+  let busy = false, resting: 'idle' | 'paused' = 'idle', quit = false, spell = 0;
+  let waiting: Sent[] = [], unread: Sent[] = [];
+  /** What the agent gets as soon as it runs, and which message each of these is. */
+  let early: AgentMessage[] = [];
+  const sentAs = new Map<AgentMessage, Sent>();
+  /** Aborted once the plan has changed, until the agent has heard of it. */
+  let course = new AbortController(), ending: { next?: Sent } | undefined, tooling = '', patience: ReturnType<typeof setTimeout> | undefined;
+  /** One message after the other is understood, each in the light of the last. */
+  let judging: Promise<void> | undefined;
+  const understood = async () => { while (judging) await judging; };
+  const queued = () => update({ queue: waiting.map(({ id, shown }) => ({ id, text: shown.text })) });
   let saving: ReturnType<typeof setTimeout> | undefined;
 
   const persist = () => {
     clearTimeout(saving);
     saving = undefined;
     const { activity, partial, approval, account, aside, feeling, thought, ...rest } = view;
-    return store.set(key, { ...rest, ...(task && { task }), messages, at: Date.now(), resumes, allowed: [...allowed] } satisfies Saved).catch(() => {});
+    return store.set(key, { ...rest, ...(task && { task }), messages, at: Date.now(), resumes, allowed: [...allowed],
+      waiting: [...(ending?.next ? [ending.next] : []), ...waiting], unread, ...(ending && { over: ending.next ? 'next' as const : 'stop' as const }) } satisfies Saved).catch(() => {});
   };
   function update(patch: Partial<View>) {
     view = { ...view, ...patch };
@@ -241,16 +265,24 @@ export function createSession(options: {
     mode: (kind: AskKind = 'action') => view.mode === 'off' || allowed.has(kind) ? 'off' as const : guard.order ? 'all' as const : view.mode,
     async ask(title: string, detail: string, signal: AbortSignal, kind: AskKind = 'action') {
       const started = Date.now();
-      const choice = await new Promise<'once' | 'task' | 'no'>((resolve, reject) => {
+      const choice = await new Promise<'once' | 'task' | 'no' | 'void'>((resolve, reject) => {
         settle = resolve;
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         update({ approval: { id: nextApproval++, title, detail }, panel: { ...view.panel, open: true }, ...(view.aside && { aside: false }) });
       }).finally(() => { settle = undefined; update({ approval: undefined }); });
-      options.log?.('approval', { outcome: choice === 'no' ? 'declined' : 'approved', ms: Date.now() - started });
+      options.log?.('approval', { outcome: choice === 'no' || choice === 'void' ? 'declined' : 'approved', ms: Date.now() - started });
+      // A yes to a plan that has just been changed is a yes to nothing.
+      await understood();
+      if (choice === 'void' || course.signal.aborted) throw new Turned();
       // Saved at once: the very next step may reload the page.
       if (choice === 'task') { allowed.add(kind); await persist(); }
       return choice !== 'no';
     },
+    async turn() { if (judging) await understood(); if (course.signal.aborted) throw new Turned(); },
+    unless: <T>(work: Promise<T>) => { const { signal } = course; return Promise.race([work, new Promise<never>((_, reject) => {
+      if (signal.aborted) reject(new Turned());
+      signal.addEventListener('abort', () => reject(new Turned()), { once: true });
+    })]); },
   };
 
   /** Never waited for: the face may be late, the work not. A newer message makes an older feeling pointless. */
@@ -278,17 +310,19 @@ export function createSession(options: {
     if (icon && icon.length < 12000) update({ icons: Object.fromEntries([...Object.entries(view.icons ?? {}), [host, icon]].slice(-16)) });
   }
 
-  async function run(prompt?: string | Prompt, quiet = false, again = 0): Promise<void> {
+  async function run(prompt?: string | Prompt, quiet = false, again = 0): Promise<'ok' | 'failed' | 'stopped'> {
     hidden = quiet;
     halted = false;
+    course = new AbortController();
+    const turn = spell, off = () => halted || !!ending;
     const active = await options.access();
-    if (!active) { update({ status: 'idle' }); line({ kind: 'error', text: 'Connect a model account first.' }); return; }
+    if (!active) { resting = 'idle'; line({ kind: 'error', text: 'Connect a model account first.' }); return 'failed'; }
     update({ status: 'running', activity: quiet ? 'Saving this as a tool…' : 'Thinking…', partial: '' });
     options.running?.(true);
     void arrived();
     const started = Date.now();
     if (!quiet) options.log?.('start');
-    const trace: Trace = { steps: [], failed: [], units: [], origin: '', declined: false, learned: false, usedTool: false, reviews: 0, points: '' };
+    const trace: Trace = doing = { steps: [], failed: [], units: [], origin: '', declined: false, learned: false, usedTool: false, reviews: 0, points: '' };
     // Work that was never tested is not done: the agent is sent back before the user hears "done".
     let sentBack = 0;
     const unfinished = () => !!options.design && sentBack < 2 && trace.reviews < 4 && (trace.review === 'due' || trace.review === 'revise');
@@ -335,7 +369,7 @@ export function createSession(options: {
           systemPrompt: instructions + (options.design ? `\n\n${designing}` : '') + (options.extra ? `\n\nAbout this site, from its owner:\n${options.extra}` : ''),
           messages: repair(messages, interrupted),
         },
-        streamFn: stream, toolExecution: 'sequential', sessionId: options.id,
+        streamFn: stream, toolExecution: 'sequential', steeringMode: 'all', sessionId: options.id,
         identity: { attribution: null, client: 'any-bot' } as any,
         transformContext: async list => trimOld(list).map(message => message.role !== 'toolResult' ? message
           : { ...message, content: message.content.map(part => part.type === 'text' ? { ...part, text: framed(message.toolName, part.text) } : part) }),
@@ -366,6 +400,8 @@ export function createSession(options: {
         },
       });
 
+      for (const message of early.splice(0)) current.steer(message);
+      let owed = false;
       const calls = new Map<string, { line: number; at: number; title: string }>();
       let streamed = 0;
       current.subscribe(async event => {
@@ -380,6 +416,13 @@ export function createSession(options: {
         if (event.type === 'message_end') {
           messages = current.state.messages.filter(message => message.role !== 'system');
           resumes = 0;
+          const heard = sentAs.get(event.message);
+          if (heard) {
+            sentAs.delete(event.message);
+            unread = unread.filter(item => item !== heard);
+            owed = true;
+            if (course.signal.aborted && !ending) course = new AbortController();
+          }
           if (event.message.role === 'assistant') {
             options.log?.('answered', { ms: Date.now() - asked });
             const said = event.message.content.map(part => part.type === 'text' ? part.text : '').join('').trim();
@@ -387,11 +430,12 @@ export function createSession(options: {
             const early = event.message.stopReason === 'stop' && !event.message.content.some(part => part.type === 'toolCall') && unfinished();
             // Both at once: what was being written becomes the message, without a moment in which neither is there.
             // What comes with a step is why it is done; only what comes at the end, or runs longer, is an answer.
-            const why = !acts || hidden ? '' : said ? (said.length <= 260 ? said : '') : gist(event.message.content.map(part => part.type === 'thinking' ? part.thinking : '').join('\n\n'));
+            const why = !acts || hidden || owed && said ? '' : said ? (said.length <= 260 ? said : '') : gist(event.message.content.map(part => part.type === 'thinking' ? part.thinking : '').join('\n\n'));
             const last = view.lines.findLast(item => item.kind === 'why' || item.kind === 'user');
             if (why && !(last?.kind === 'why' && last.text === why)) line({ kind: 'why', text: why }, { partial: '', thought: '' });
             else if (said && !hidden && !early && !why) line({ kind: 'text', text: said }, { partial: '', thought: '' });
             else if (view.partial || view.thought) update({ partial: '', thought: '' });
+            if (said) owed = false;
             if (event.message.stopReason === 'error') {
               outcome = 'failed';
               stuck = !!event.message.errorMessage?.includes(stalled);
@@ -401,13 +445,18 @@ export function createSession(options: {
           }
           await persist();
         }
+        // Before it goes on, or ends: what was said meanwhile counts for the next step.
+        if (event.type === 'turn_end') await understood();
         if (event.type === 'tool_execution_start') {
+          tooling = event.toolName;
           const title = toolTitle(event.toolName, event.args, called, here), site = event.toolName === 'act' || event.toolName === 'tabs' || event.toolName === 'read' ? sitesIn(title)[0] : undefined;
           if (event.toolName === 'start_design' || /\/skills\/ui-|brief\.md/.test(JSON.stringify(event.args ?? ''))) careful = true;
           calls.set(event.toolCallId, { title, at: Date.now(), line: line({ kind: 'tool', title, state: 'running', ...(site && { site }), text: String(event.args?.command ?? event.args?.code ?? event.args?.content ?? event.args?.js ?? event.args?.files?.map?.((file: any) => `${file?.path}\n${file?.content}`).join('\n\n') ?? '') }) });
           update({ activity: title });
         }
         if (event.type === 'tool_execution_end') {
+          tooling = '';
+          if (ending) current.abort();
           const call = calls.get(event.toolCallId);
           const output = (event.result?.content ?? []).map((part: any) => part.type === 'text' ? part.text : '(image)').join('\n').slice(0, 5000);
           const title = event.toolName === 'review' && !event.isError ? `${call?.title}: ${output.startsWith('PASSED') ? 'passed' : 'needs work'}` : '';
@@ -420,30 +469,36 @@ export function createSession(options: {
         }
       });
 
-      if (halted) { outcome = 'stopped'; if (prompt !== undefined) messages = [...messages, { role: 'user', content: prompt, timestamp: Date.now() }]; }
+      if (off()) { outcome = 'stopped'; if (prompt !== undefined) messages = [...messages, { role: 'user', content: prompt, timestamp: Date.now() }]; }
       else if (prompt !== undefined) await current.prompt({ role: 'user', content: prompt, timestamp: Date.now() });
       else {
         const last = current.state.messages.at(-1);
-        if (last?.role === 'user' || last?.role === 'toolResult') await current.continue();
+        if (last?.role === 'user' || last?.role === 'toolResult' || last && current.hasQueuedMessages()) await current.continue();
       }
-      while (!halted && !quiet && outcome === 'ok' && unfinished()) {
+      while (!off() && !quiet && outcome === 'ok' && unfinished()) {
         sentBack++;
         await current.prompt({ role: 'user', content: reviewRequest(trace.reviewing ?? '', trace.review === 'revise'), timestamp: Date.now() });
       }
+      // Cleared meanwhile: nothing of it comes back.
+      if (turn !== spell) { if (agent === current) agent = undefined; return 'stopped'; }
       if (!halted) messages = current.state.messages.filter(message => message.role !== 'system');
-      if (outcome === 'ok' && current.hasQueuedMessages()) messages = [...messages, ...current.peekQueuedMessages()];
+      messages = [...messages, ...aftermath.splice(0)];
+      early.push(...current.peekQueuedMessages());
+      current.clearAllQueues();
       if (trace.learned) { line({ kind: 'note', text: 'Learned a tool for this site.' }); options.log?.('learned'); }
     } catch (error) {
+      if (turn !== spell) return 'stopped';
       outcome = 'failed';
       line({ kind: 'error', text: (error as Error)?.message || 'Something went wrong.' });
     }
     agent = undefined;
+    tooling = '';
     // A stalled reply never ran anything, so asking again is safe.
-    if (stuck && again < 2 && !halted) {
+    if (stuck && again < 2 && !off()) {
       line({ kind: 'note', text: 'The model stopped responding. Trying again.' });
       return run(undefined, quiet, again + 1);
     }
-    const goal = !quiet && prompt !== undefined ? view.lines.findLast(item => item.kind === 'user')?.text : undefined;
+    const goal = !quiet && prompt !== undefined ? task?.goal : undefined;
     let habit: Habit | undefined;
     if (goal && outcome === 'ok' && !trace.declined && !guard.order && trace.steps.length && trace.origin) {
       const end = await host.where().then(place => new URL(place.url).pathname).catch(() => undefined);
@@ -452,16 +507,17 @@ export function createSession(options: {
       const found = await memory.repeated(trace.origin, goal, trace.units).catch(() => undefined);
       if (!trace.learned) habit = found;
     }
-    if (habit) return run(learnRequest(habit), true);
+    if (habit && !waiting.length && !off() && !judging && !early.length) return run(learnRequest(habit), true);
     allowed.clear();
     guard.calm();
-    if (outcome === 'stopped') line({ kind: 'note', text: 'Stopped.' });
-    update({ status: outcome === 'failed' && !hidden ? 'paused' : 'idle', activity: '', partial: '', ...(view.aside && { aside: false }) });
+    if (outcome === 'stopped' && !ending) line({ kind: 'note', text: 'Stopped.' });
+    resting = outcome === 'failed' && !hidden ? 'paused' : 'idle';
+    update({ activity: '', partial: '', thought: '', ...(view.aside && { aside: false }) });
     const words = view.lines.at(-1), asked = view.lines.findLast(item => item.kind === 'user');
     if (!hidden && outcome === 'ok' && words?.kind === 'text' && asked) void feel(asked.text, words.text);
     options.log?.('end', { outcome, ms: Date.now() - started });
-    options.running?.(false);
     await persist();
+    return outcome;
   }
 
   /** What the page shows now and what was learned here: the model can act on the first turn instead of spending it looking. */
@@ -496,7 +552,7 @@ export function createSession(options: {
     return file ? `[The picture the user gave${all.length > 1 ? ` (number ${i + 1})` : ''} is the file /files/${file.name} (${file.type}, ${weight(file.size)}), exactly as it is on their computer. To show it on the page use that path as it is: url("/files/${file.name}") in css, src="/files/${file.name}" in html or code. Never ask for the file again, and never recolor, crop or redraw it unless they ask.]` : '';
   }
 
-  async function compose(text: string, attachments: Attachment[], images: Picture[], files: Omit<Given, 'text' | 'data'>[]): Promise<Prompt> {
+  async function compose(text: string, attachments: Attachment[], images: Picture[], files: Omit<Given, 'text' | 'data'>[], note = ''): Promise<Prompt> {
     // What was dropped a moment ago may still be on its way into the workspace.
     await landing;
     const place = await host.where().catch(() => undefined);
@@ -504,7 +560,7 @@ export function createSession(options: {
       `html: ${item.html}`, `styles: ${Object.entries(item.styles).map(([name, value]) => `${name}: ${value}`).join('; ')}`,
       ...(item.comment ? [`user's comment on it: ${item.comment}`] : []), '</selected_element>'].join('\n'));
     const words = [...(place ? [`[Current tab: ${place.title} | ${place.url}]`] : []), ...await context(text, place), ...picked, ...images.map(pictureNote).filter(Boolean), ...await Promise.all(files.map(fileNote)), ...await around([...images.map(item => originals.get(item.id)?.name), ...files.map(file => file.name)]),
-      text || (attachments.length ? 'Do what my comments on the selected elements ask.' : files.length ? 'See the attached file.' : 'See the attached image.')].join('\n');
+      text || (attachments.length ? 'Do what my comments on the selected elements ask.' : files.length ? 'See the attached file.' : 'See the attached image.'), ...(note ? [note] : [])].join('\n');
     return [{ type: 'text', text: words }, ...images.map(({ data, mimeType }) => ({ type: 'image' as const, data, mimeType }))];
   }
 
@@ -517,36 +573,139 @@ export function createSession(options: {
   async function send(text: string) {
     const { attachments, images, files = [] } = view;
     if (!text.trim() && !attachments.length && !images.length && !files.length) return;
-    if (view.approval && settle) {
-      if (!images.length && !files.length && (yes.test(text) || no.test(text))) { update({ draft: '' }); return settle(yes.test(text) ? 'once' : 'no'); }
-      settle('no');
-    }
+    // A plain yes or no answers the question that is open. Anything else is understood first, and the question stays.
+    if (view.approval && settle && !images.length && !files.length && (yes.test(text) || no.test(text))) { update({ draft: '' }); return settle(yes.test(text) ? 'once' : 'no'); }
     // Taken at once, so that a second message sent right after does not carry them again.
     update({ draft: '', attachments: [], images: [], files: [] });
     const marks = attachments.map(item => `▸ ${item.label} “${item.text.slice(0, 40)}”${item.comment ? `: ${item.comment}` : ''}`);
+    const shown: Sent['shown'] = { kind: 'user', text: [...marks, ...files.map(file => `▸ ${file.name}`), text.trim()].filter(Boolean).join('\n'), ...(images.length && { images: images.map(image => image.thumb) }) };
     // Shown before the page is looked at, so that the message never seems to lag.
-    line({ kind: 'user', text: [...marks, ...files.map(file => `▸ ${file.name}`), text.trim()].filter(Boolean).join('\n'), ...(images.length && { images: images.map(image => image.thumb) }) });
+    const item: Sent = { id: uid(), text: text.trim(), attachments, images, files, shown, line: line(shown) };
     if (text.trim()) void feel(text.trim());
-    const steering = view.status === 'running';
-    if (!steering) { task = { id: uid(), goal: text.trim() || (images.length ? 'Use this picture' : files.length ? `Use ${files[0]!.name}` : 'Change what I selected') }; halted = false; update({ status: 'running', activity: 'Looking at the page…' }); }
-    const prompt = await compose(text.trim(), attachments, images, files);
-    if (!steering && halted) {
-      messages = [...messages, { role: 'user', content: prompt, timestamp: Date.now() }];
-      line({ kind: 'note', text: 'Stopped.' });
-      update({ status: 'idle', activity: '' });
-      return persist();
+    if (!busy) return work(item);
+    unread = [...unread, item];
+    void persist();
+    const turn = spell, before = judging, mine: Promise<void> = (async () => { await before; if (turn === spell) await take(item, turn).catch(() => hand(item, 'add', turn)); })().finally(() => { if (judging === mine) judging = undefined; });
+    judging = mine;
+    return mine;
+  }
+
+  /** One job after the other, until nothing waits. Only this starts a run. */
+  async function work(first?: Sent, replaces = false) {
+    busy = true;
+    quit = false;
+    const turn = spell;
+    try {
+      for (let job = first, go = true; go;) {
+        update({ status: 'running' });
+        options.running?.(true);
+        const prompt = job && await begin(job, replaces);
+        if (turn !== spell) return;
+        let outcome: 'ok' | 'failed' | 'stopped' = 'stopped';
+        if (job && (quit || ending)) {
+          messages = [...messages, { role: 'user', content: prompt!, timestamp: Date.now() }];
+          if (!ending) line({ kind: 'note', text: 'Stopped.' });
+          resting = 'idle';
+        } else outcome = await run(prompt);
+        await understood();
+        if (turn !== spell) return;
+        job = undefined; replaces = go = false;
+        if (ending) {
+          clearTimeout(patience);
+          messages.push(...leftover());
+          job = ending.next; go = replaces = !!job; ending = undefined;
+        } else if (quit || outcome === 'failed') messages.push(...leftover());
+        // Said just as it finished, and part of the same job: it goes on with that.
+        else if (early.length) go = true;
+        else if (waiting.length) { job = waiting.shift(); go = true; queued(); }
+      }
+    } finally {
+      if (turn === spell) {
+        busy = false;
+        update({ status: resting, activity: '', partial: '' });
+        options.running?.(false);
+        await persist();
+      }
     }
-    if (steering) {
-      // Pi delivers this after the current tool call: the user can steer without stopping.
-      const steer = { role: 'user' as const, content: prompt, timestamp: Date.now() };
-      hidden = false;
-      if (agent) agent.steer(steer); else messages = [...messages, steer];
+  }
+  /** Messages that no run will hear any more stay in the conversation. */
+  function leftover() {
+    const rest = early.splice(0);
+    for (const message of rest) sentAs.delete(message);
+    unread = [];
+    return rest;
+  }
+  async function begin(item: Sent, replaces: boolean) {
+    task = { id: uid(), goal: item.text || (item.images.length ? 'Use this picture' : item.files.length ? `Use ${item.files[0]!.name}` : 'Change what I selected') };
+    unread = unread.filter(other => other !== item);
+    // What waited in line joins the chat when its turn comes.
+    if (item.line === undefined) item.line = line(item.shown);
+    update({ activity: 'Looking at the page…' });
+    return compose(item.text, item.attachments, item.images, item.files, replaces ? instead : '');
+  }
+
+  /** Asks the model what a message means for the work under way. Without an answer the working agent hears it and decides. */
+  async function judge(item: Sent): Promise<Verdict> {
+    const unsure: Verdict = { meaning: 'add', say: '' };
+    try {
+      const access = await options.access();
+      if (!access) return unsure;
+      const model = await modelFor(access), last = view.lines.findLast(other => other.kind === 'tool' && other.state === 'running');
+      const extra = [item.images.length && 'a picture', item.files.length && 'a file', item.attachments.length && 'marked parts of the page'].filter(Boolean);
+      const text = situation({ job: ending?.next ? ending.next.shown.text : task?.goal ?? '', doing: last?.title ?? view.activity, done: ending?.next ? [] : doing?.steps ?? [], approval: view.approval?.title,
+        line: waiting.map(other => other.shown.text), chat: view.lines.filter(other => other.id !== item.line && /^(user|text|why)$/.test(other.kind)).map(other => `${other.kind === 'user' ? 'User' : 'You'}: ${other.text}`),
+        message: item.shown.text + (extra.length ? `\n(With ${extra.join(' and ')}.)` : '') });
+      const signal = AbortSignal.timeout(20_000), late = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      const reply = await Promise.race([late, (async () => (await streamWith(async () => access, undefined, undefined, 15_000)(model, { messages: [{ role: 'system', content: steering, timestamp: Date.now() }, { role: 'user', content: text, timestamp: Date.now() }] } as any, { signal, ...(model.reasoning && { reasoning: 'low' as const }) })).result())()]);
+      return verdictFrom(reply.content.map(part => part.type === 'text' ? part.text : '').join('')) ?? unsure;
+    } catch { return unsure; }
+  }
+  async function take(item: Sent, turn: number) {
+    // After a plain stop, or while it only makes itself a tool, there is no work to weigh it against.
+    if (ending && !ending.next || hidden && agent) { finish(item); return; }
+    const { meaning, say } = await judge(item);
+    if (turn !== spell) return;
+    const tell = () => { if (say) line({ kind: 'text', text: say }); };
+    if (meaning === 'later') {
+      const { line: at, ...rest } = item;
+      unread = unread.filter(other => other !== item);
+      waiting = [...waiting, rest];
+      return update({ lines: view.lines.filter(other => other.id !== at), queue: waiting.map(({ id, shown }) => ({ id, text: shown.text })) });
+    }
+    tell();
+    if (meaning === 'switch') return finish(item);
+    if (meaning === 'stop' || meaning === 'answer') {
+      unread = unread.filter(other => other !== item);
+      // It stays in the conversation, so that a later "why?" has something to refer to.
+      aftermath.push({ role: 'user', content: `${item.text}\n[Sent while you were working.${say ? ` You answered: ${JSON.stringify(say)}` : ''} Nothing is left to do about it.]`, timestamp: Date.now() });
+      if (meaning === 'stop') finish();
       return;
     }
-    update({ status: 'running', activity: 'Thinking…' });
-    await run(prompt);
-    // A message that arrived too late to steer still deserves an answer.
-    if (view.status === 'idle' && messages.at(-1)?.role === 'user') await run();
+    if (ending?.next) {
+      const next = ending.next;
+      unread = unread.filter(other => other !== item);
+      ending.next = { ...next, text: `${next.text}\n${item.text}`.trim(), attachments: [...next.attachments, ...item.attachments], images: [...next.images, ...item.images], files: [...next.files, ...item.files] };
+      return;
+    }
+    if (meaning === 'correct') { course.abort(); settle?.('void'); }
+    await hand(item, meaning, turn);
+  }
+  /** Gives a message to the agent that is at work. */
+  async function hand(item: Sent, how: keyof typeof told, turn: number) {
+    const message: AgentMessage = { role: 'user', content: await compose(item.text, item.attachments, item.images, item.files, told[how]), timestamp: Date.now() };
+    if (turn !== spell) return;
+    sentAs.set(message, item);
+    if (agent) agent.steer(message); else early.push(message);
+  }
+  /** Ends the job under way at the next point between two actions. */
+  function finish(next?: Sent) {
+    ending = next ? { next } : {};
+    course.abort();
+    settle?.('void');
+    // What only looks can be dropped at once. An action or a save is finished first.
+    const stop = () => agent?.abort();
+    clearTimeout(patience);
+    if (!tooling || /^(read|inspect|shell|screenshot|view_image|console|network|clone_site|start_design|draw)$/.test(tooling)) stop(); else patience = setTimeout(stop, 20_000);
   }
 
   return {
@@ -561,18 +720,27 @@ export function createSession(options: {
     async restore() {
       const saved = await store.get<Saved>(key).catch(() => undefined);
       if (!saved) return;
-      const { messages: old, at, resumes: tried, allowed: before, task: last, ...rest } = saved;
+      const { messages: old, at, resumes: tried, allowed: before, task: last, waiting: line = [], unread: open = [], over, ...rest } = saved;
       messages = old;
       task = last;
       resumes = tried;
+      waiting = line;
       nextLine = Math.max(0, ...rest.lines.map(item => item.id)) + 1;
       const wasRunning = rest.status === 'running';
       view = { ...view, ...rest, status: wasRunning ? 'paused' : rest.status,
-        lines: rest.lines.map(item => item.state === 'running' ? { ...item, state: 'failed', text: `${item.text}\n\nInterrupted by a reload.`.trim() } : item) };
+        queue: waiting.map(({ id, shown }) => ({ id, text: shown.text })), lines: rest.lines.map(item => item.state === 'running' ? { ...item, state: 'failed', text: `${item.text}\n\nInterrupted by a reload.`.trim() } : item) };
       options.emit(view);
+      const carriesOn = wasRunning && Date.now() - at < 5 * 60_000 && tried < 3;
+      // What nobody will hear any more stays in the conversation, for when the user continues.
+      if (!carriesOn && !over) messages = [...messages, ...open.map(item => ({ role: 'user' as const, content: item.text || item.shown.text, timestamp: at }))];
       // Carry on by itself after a reload, but not hours later and not in a crash loop.
       // What was allowed for the task stays allowed only where that same task carries on.
-      if (wasRunning && Date.now() - at < 5 * 60_000 && resumes < 3) { resumes++; before?.forEach(kind => allowed.add(kind)); await persist(); void run(); }
+      if (carriesOn) { resumes++; before?.forEach(kind => allowed.add(kind)); await persist(); 
+        // Called off, but the reload came first: the old job does not come back.
+        if (over) { const next = over === 'next' ? waiting.shift() : undefined; queued(); if (next) void work(next, true); else update({ status: 'idle' }); return; }
+        busy = true;
+        for (const item of open) await hand(item, 'add', spell);
+        void work(); }
     },
     async command(command: Command) {
       switch (command.type) {
@@ -598,18 +766,29 @@ export function createSession(options: {
           const name = await land(command.file);
           return update({ files: [...(view.files ?? []).filter(item => item.name !== name), { ...file, name }] });
         }
-        case 'stop': halted = !agent?.state.isStreaming; return agent?.abort();
-        case 'continue': if (view.status === 'paused') return run(); return;
+        case 'stop': quit = true; halted = !agent?.state.isStreaming; return agent?.abort();
+        case 'continue': if (view.status === 'paused' && !busy) return work(); return;
+        case 'queue': {
+          const item = waiting.find(other => other.id === command.id);
+          if (!item || command.do === 'start' && busy) return;
+          waiting = waiting.filter(other => other !== item);
+          queued();
+          return command.do === 'start' ? work(item) : undefined;
+        }
         case 'decide': if (command.id === view.approval?.id) settle?.(command.choice); return;
         case 'clear':
+          spell++;
+          waiting = []; unread = []; early = []; aftermath = []; ending = undefined; judging = undefined; busy = false;
+          clearTimeout(patience); sentAs.clear();
           agent?.abort();
           await agent?.waitForIdle();
           messages = [];
           task = undefined;
           originals.clear();
           guard.forget();
+          options.running?.(false);
           await inTurn(async () => options.files?.remove(given, '/files')).catch(() => {});
-          return update({ lines: [], attachments: [], images: [], files: [], status: 'idle', activity: '', partial: '' });
+          return update({ lines: [], attachments: [], images: [], files: [], queue: [], status: 'idle', activity: '', partial: '' });
         case 'ui': return update(command.patch);
       }
     },
