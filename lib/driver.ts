@@ -9,10 +9,14 @@ export type Host = {
   /** Runs a page command in the agent's current tab, waiting for the page to exist. */
   page<K extends keyof PageCommands>(command: K, arg?: Parameters<PageCommands[K]>[0]): Promise<Awaited<ReturnType<PageCommands[K]>>>;
   where(): Promise<{ title: string; url: string }>;
+  /** The small icon of the site it is on, PNG in base64. */
+  icon?(): Promise<string | undefined>;
   navigate(url: string): Promise<void>;
   reload(): Promise<void>;
   /** One page back or forward. */
   travel?(by: 'back' | 'forward'): Promise<void>;
+  /** Whether it can draw over the page, with its face beside it. */
+  draws?: boolean;
   /** Tabs, downloads and messages that came from the page itself since the last time. */
   news?(): string[];
   /** Saves an address with the user's downloads and says under which name. */

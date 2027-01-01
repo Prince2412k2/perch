@@ -15,7 +15,7 @@ const act = (...steps) => ({ tool: 'act', args: { steps } });
 let i = 0; const play = (...steps) => { i = 0; model(input => { const one = steps[Math.min(i++, steps.length - 1)]; return typeof one === 'function' ? one(input) : one; }); };
 await ui(page, root => root.querySelector('.hit').click()); await press(page, 'Allow'); await page.waitForTimeout(1200);
 
-await step('fresh site', async () => { check('no site menu without a change', !await has2('This site')); check('no picture or file button', !await ui(page, root => [...root.querySelectorAll('button')].some(item => /picture|file|image/i.test(item.title)) || !!root.querySelector('input[type=file]'))); await shot('1-open'); });
+await step('fresh site', async () => { check('the menu is there from the start', await has2('Menu')); check('no picture or file button', !await ui(page, root => [...root.querySelectorAll('button')].some(item => /picture|file|image/i.test(item.title)) || !!root.querySelector('input[type=file]'))); await shot('1-open'); });
 const round = () => ui(page, root => [...root.querySelectorAll('button')].filter(el => el.offsetWidth && el.querySelector('svg') && !el.matches('.face,.hit')).map(el => { const b = el.getBoundingClientRect(), s = getComputedStyle(el), v = getComputedStyle(el.querySelector('svg')); return { name: el.getAttribute('aria-label'), w: Math.round(b.width), h: Math.round(b.height), r: s.borderRadius, icon: v.color, back: s.backgroundColor }; }));
 await step('round', async () => {
   await press(page, 'More options'); await page.waitForTimeout(700); await shot('2-plus');
@@ -31,24 +31,16 @@ const drop = (name, type, size, body) => ui(page, (root, name, type, size, body)
 await step('files', async () => {
   await drop('list.csv', 'text/csv', 0, 'item,price\nmilk,3'); await has(page, 'list.csv'); await shot('4-file');
   await drop('big.txt', 'text/plain', 6 * 1048576); await page.waitForTimeout(400); const big = await ui(page, root => root.querySelector('.problem')?.textContent); check('6 MB is refused', /5 MB/.test(big ?? ''), big ?? 'no line'); console.log('      line:', big);
-  await drop('plan.pdf', 'application/pdf', 2000); await page.waitForTimeout(400); const pdf = await ui(page, root => root.querySelector('.problem')?.textContent); check('a pdf is refused in one line', !!pdf, pdf ?? ''); console.log('      line:', pdf);
+  await drop('plan.pdf', 'application/pdf', 2000); await page.waitForTimeout(400); check('a pdf is taken', /plan\.pdf/.test(await text(page)));
   let got = ''; model(({ request, count }) => { got = JSON.stringify(request.messages); return { text: 'Read it.' }; }); await say(page, 'what is in this'); await has(page, 'Read it.'); await idle(page); check('the model gets the file', /milk,3|list\.csv/.test(got), got.slice(-500));
 });
 await step('versions', async () => {
   const css = n => ({ tool: 'write_file', args: { path: '/mods/look/style.css', content: `h1{margin-left:${n}px}` } }), apply = { tool: 'customize', args: { action: 'apply', name: 'Look' } };
   const left = () => page.evaluate(() => getComputedStyle(document.querySelector('h1')).marginLeft);
   for (const n of [11, 22, 33]) { play(css(n), apply, { text: `Set ${n}.` }); await say(page, `move it ${n}`); await until('answer', () => ui(page, (root, w) => !!root.querySelector('aside') || root.textContent.includes(w), `Set ${n}.`)); if (await has2('Allow')) await press(page, 'Allow'); await has(page, `Set ${n}.`); await idle(page); await until(`margin ${n}`, async () => await left() === `${n}px`); }
-  check('site menu appears with a change', await has2('This site')); await page.waitForTimeout(600); await shot('5-versions');
-  const dots = await ui(page, root => [...root.querySelectorAll('.timeline circle:not(.head):not(.eye)')].map(c => { const b = c.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })); check('a dot for each version', dots.length === 4, dots);
-  await page.mouse.move(...dots[1]); await page.waitForTimeout(300); await shot('6-hover');
-  await page.mouse.click(...dots[1]); await until('went back', async () => await left() === '11px'); check('a click goes to that version', true);
-  check('the click made no new version', await ui(page, root => root.querySelectorAll('.timeline circle:not(.head):not(.eye)').length) === 4);
-  play(css(44), apply, { text: 'Set 44.' }); await idle(page); await say(page, 'move it 44'); await has(page, 'Set 44.'); await idle(page); await page.waitForTimeout(500);
-  const now = await ui(page, root => ({ dots: [...root.querySelectorAll('.timeline circle:not(.head):not(.eye)')].map(c => [+c.getAttribute('cx'), +c.getAttribute('cy')]), lines: root.querySelectorAll('.timeline path').length })); check('working on from there makes a branch and keeps the old line', now.dots.length === 5 && new Set(now.dots.map(d => d[1])).size === 2, now); await shot('7-branch');
-  const spots = await ui(page, root => [...root.querySelectorAll('.timeline circle:not(.head):not(.eye)')].map(c => { const b = c.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }));
-  const face = await ui(page, root => { const b = root.querySelector('.timeline .head').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
-  await page.mouse.move(...face); await page.mouse.down(); await page.mouse.move(...spots[3], { steps: 8 }); await page.waitForTimeout(100); await page.mouse.up(); await until('slid', async () => await left() === '33px'); check('the face can be dragged to a version', true);
-  await press(page, 'This site'); await page.waitForTimeout(700); await shot('8-menu'); const words = await ui(page, root => root.querySelector('.sheet').innerText); check('the menu has no empty parts', !/nothing|yet/i.test(words), words); console.log('      menu:', JSON.stringify(words)); await press(page, 'Back to chat');
+  check('no versions in the chat', !await ui(page, root => !!root.querySelector('.timeline, .tree')));
+  await press(page, 'Menu'); await page.waitForTimeout(600); await shot('5-versions');
+  check('a row for each task', await ui(page, root => root.querySelectorAll('.version').length) === 4); await press(page, 'Back to chat');
 });
 await step('corner', async () => {
   const box = await ui(page, root => { const b = root.querySelector('.panel, .shell, .in').getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; });

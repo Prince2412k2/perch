@@ -1,6 +1,6 @@
 // The user's own code for a site: scripts that change how it behaves, and functions that give it a new API.
 // The browser runs it in the page itself, so it can use everything the site's own code can.
-import { covers, live, slug, type Change, type SiteFunction } from './site';
+import { covers, live, slug, withFiles, type Asset, type Change, type SiteFunction } from './site';
 import type { Entry } from './files';
 
 type Mod = { name: string; [helper: string]: unknown };
@@ -132,12 +132,12 @@ function pageRuntime(origin: string, list: Loaded[]) {
 
 /** One program with all the code the user keeps for a site. Empty when there is none.
     Libraries expect a parsed page when they load, so compiled code waits for it. */
-export function bundle(origin: string, changes: Change[], builds: Record<string, string> = {}) {
+export function bundle(origin: string, changes: Change[], builds: Record<string, string> = {}, assets: Record<string, Asset | undefined> = {}) {
   const list = changes.filter(change => live(change) && hasCode(change));
   if (!list.length) return '';
-  const mods = list.map(change => `{id:${JSON.stringify(change.id)},name:${JSON.stringify(change.name)},path:${JSON.stringify(change.path)},at:${change.at},` +
+  const mods = list.map(change => withFiles(`{id:${JSON.stringify(change.id)},name:${JSON.stringify(change.name)},path:${JSON.stringify(change.path)},at:${change.at},` +
     `${change.build && builds[change.id] ? `main:async(mod)=>{\nawait mod.ready;\n${builds[change.id]}\nreturn __anybot?.default?.(mod);\n},` : change.js ? `main:async(mod)=>{\n${change.js}\n},` : ''}functions:{${(change.functions ?? []).map(item =>
-      `${JSON.stringify(item.name)}:async(args,mod,site)=>{\n${item.code}\n}`).join(',')}}}`);
+      `${JSON.stringify(item.name)}:async(args,mod,site)=>{\n${item.code}\n}`).join(',')}}}`, change.assets, assets));
   return `(${pageRuntime.toString()})(${JSON.stringify(origin)},[${mods.join(',')}]);\n//# sourceURL=anybot-site-code.js`;
 }
 export const present = `(() => Symbol.for('anybot.mods') in window)()`;

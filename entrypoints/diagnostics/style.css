@@ -1,5 +1,5 @@
 * { box-sizing:border-box }
-body { margin:0; color:#1b1a19; background:#f9d65c; font:500 15px/1.5 ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif }
+body { margin:0; color:#1b1a19; background:#d6d2a5; font:500 15px/1.5 ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif }
 main { max-width:1080px; margin:6vh auto; padding:24px }
 header,.toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:14px }
 header strong { font-size:14px }

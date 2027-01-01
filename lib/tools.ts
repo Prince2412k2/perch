@@ -11,23 +11,24 @@ import { redact } from './input';
 import { carriesData } from './risk';
 import type { Guard } from './guard';
 import { unpackCopy, type Unpack } from './unpack';
-import { addedLines, type Upload } from './page';
+import { addedLines, type Drawing, type Upload } from './page';
 import { kitFiles, kitTypes } from './kit';
 import { lasting } from './compact';
 import { acts, callSite, evaluated, fromFiles, functionsFor, hasCode, modFolder, program, status, toFiles } from './mods';
-import { slug, type Change, type Insert, type SiteFunction, type StoredBuild } from './site';
+import { filesNamed, slug, type Asset, type Change, type Insert, type SiteFunction, type StoredBuild } from './site';
 import { entryOf, type Builder } from './build';
 import { criticRequest, drive, look, verdictOf, type Flow, type Verdict } from './review';
 
-export type Sites = { get(origin: string): Promise<Change[]>; set(origin: string, changes: Change[]): Promise<void>;
-  builds?: { get(id: string): Promise<StoredBuild | undefined>; set(id: string, build: StoredBuild | undefined): Promise<void> } };
+export type Sites = { get(origin: string): Promise<Change[]>; set(origin: string, changes: Change[], about?: { page?: string }): Promise<void>;
+  builds?: { get(id: string): Promise<StoredBuild | undefined>; set(id: string, build: StoredBuild | undefined): Promise<void> };
+  assets?: { get(id: string): Promise<Asset | undefined>; set(id: string, asset: Asset | undefined): Promise<void> } };
 export type Trace = { steps: string[]; failed: string[]; /** The same steps, apart for each script and each row of actions. */ units: { steps: string[]; code?: string }[]; origin: string; declined: boolean; learned: boolean; usedTool: boolean;
   /** Where a visible change stands: `due` until it was reviewed, `revise` when the reviewer was not content. */
   review?: 'due' | 'revise' | 'done'; reviews: number; points: string; reviewing?: string;
   /** The change whose last version could not be applied. */
   broken?: string };
 
-const types: Record<string, string> = { txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf' };
+const types: Record<string, string> = { txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', jpeg: 'image/jpeg', pdf: 'application/pdf', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', zip: 'application/zip' };
 const text = { type: 'string' };
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const stepSchema = object({
@@ -64,6 +65,8 @@ import { createRoot } from 'react-dom/client'; import App from './App'; import '
 export default async (mod) => { await mod.ready; const root = createRoot(mod.place('append', 'body', mod.el('div', { id: 'my-app' }))); root.render(<App/>); mod.cleanup(() => root.unmount()); };
 It starts once the page is parsed; to catch the site’s first requests, save a separate small change in plain JavaScript for that. Libraries that fetch workers, WebAssembly or other files while running may be blocked on strict sites. For anything the user sees, import components from '@anybot/kit' (see /kit/README.md): they are sealed off from the site's CSS.`;
 
+const fingerprint = async (data: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data)))].slice(0, 12).map(byte => byte.toString(16).padStart(2, '0')).join('');
+
 type Options = {
   files?: Workspace; build?: Builder; guard?: Guard; unpack?: Unpack;
   host: Host; gate: Gate; sites: Sites; memory: ReturnType<typeof memoryFor>; trace: Trace;
@@ -92,7 +95,7 @@ export function makeTools(options: Options) {
       if (!found) throw new Error('The user has not sent such a picture.');
       return { name: `picture.${found.mimeType.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'}`, type: found.mimeType, data: found.data };
     }
-    const entry = files && await files.read(/^\/?files\//.test(name) ? 'the user' : await origin(), name);
+    const entry = files && await files.read(await origin(), name);
     if (!entry) throw new Error(`There is no file ${name}. Give a workspace path or "picture". A file from the user's computer has to be chosen by the user.`);
     return fileOf(entry);
   }
@@ -184,8 +187,8 @@ export function makeTools(options: Options) {
         if (name.startsWith('file-')) {
           if (!files) throw new Error('There is no workspace here.');
           if (name === 'file-write') { const path = writable(arg.path); await files.write(await origin(), [{ path, text: arg.text }]); return path; }
-          const entry = await files.read(/^\/?files\//.test(arg.path) ? 'the user' : await origin(), arg.path);
-          if (entry?.text === undefined) throw new Error(`${arg.path} is not a text file in the workspace.`);
+          const entry = await files.read(await origin(), arg.path);
+          if (entry?.text === undefined) throw new Error(entry ? `${arg.path} is there, but it is not text. Use it by its path, or look at a picture with view_image.` : `There is no file ${arg.path} in the workspace.`);
           return entry.text;
         }
         if (declined) throw new Declined();
@@ -252,7 +255,7 @@ export function makeTools(options: Options) {
         return say(result.text, result.failed);
       }),
     define('run_script', 'Run script', `Your first choice for anything with more than one step: does a whole job in one call, without a model round trip per step. Risky steps still ask the user by themselves. ${scriptHelp}`,
-      object({ code: text, args: { type: 'object' }, purpose: { ...text, description: 'Always give this: what it does, in a few plain words for the user' } }, ['code']),
+      object({ code: text, args: { type: 'object' }, purpose: { ...text, description: 'Always give this: what it does, in a few plain words for the user, as in "Comparing the two articles"' } }, ['code']),
       async (args, signal) => { const result = await script(args.code, args.args, signal); return say(result.text, result.failed); }),
     define('inspect', 'Inspect element', 'Show one element’s stable CSS selector, ancestors, computed styles and HTML. Accepts a CSS selector, reference or visible name. For customizing a site.',
       object({ target: text }, ['target']), async args => say(await host.page('inspect', args))),
@@ -260,7 +263,7 @@ export function makeTools(options: Options) {
       (host.code ? ' For anything beyond a few lines, write the files under /mods/<name>/ first and then use action="apply" with that name.' : ''),
       object({
         action: { type: 'string', enum: ['save', ...(files && host.code ? ['apply'] : []), 'list', 'remove'] }, name: { ...text, description: 'Short name the user will recognize' },
-        css: { ...text, description: 'Plain CSS. Use !important where the site’s own rules would win.' },
+        css: { ...text, description: 'Plain CSS. Use !important where the site’s own rules would win. A file the user gave is used by its path, exactly as it is: url("/files/leaf.jpg").' },
         inserts: { type: 'array', items: object({ selector: text, position: { type: 'string', enum: ['before', 'after', 'prepend', 'append', 'replace'] }, html: text }, ['selector', 'position', 'html']) },
         ...(host.code && {
           js: { ...text, description: modHelp },
@@ -337,11 +340,22 @@ export function makeTools(options: Options) {
             const old = known ? source(before!).split('\n') : [], now = source(next).split('\n');
             const removed = addedLines(now, old).filter(line => line.trim()), added = addedLines(old, now).filter(line => line.trim());
             await allowCode(known ? `Change your code on ${new URL(place).host}: ${next.name}` : `Add code to ${new URL(place).host}: ${next.name}`,
-              known ? `Only what is different is shown.${before!.path !== next.path ? ` It now runs on ${next.path} instead of ${before!.path}.` : ''}` : 'It runs on every visit and can do anything you can do on this site. You can turn it off under “This site”.',
+              known ? `Only what is different is shown.${before!.path !== next.path ? ` It now runs on ${next.path} instead of ${before!.path}.` : ''}` : 'It runs on every visit and can do anything you can do on this site. You can turn it off in the menu, under History.',
               known ? [...removed.map(line => `− ${line}`), ...added.map(line => `+ ${line}`)].join('\n') : now.join('\n'), signal);
           }
         }
-        const change: Change = { ...next, id: before?.id ?? uid(), on: true, at: Date.now() };
+        // The user's files that it names come along, so that the change does not depend on the chat they were given in.
+        const named = filesNamed([next.css, ...next.inserts.map(insert => insert.html), next.js, compiled?.js, ...(next.functions ?? []).map(item => item.code)].filter(Boolean).join('\n'));
+        const assets: Record<string, string> = {};
+        for (const path of sites.assets ? named : []) {
+          const entry = await files?.read(place, path), old = before?.assets?.[path];
+          if (!entry) { if (old) assets[path] = old; continue; }
+          const { type, data } = fileOf(entry), id = `${place} ${await fingerprint(data)}`;
+          await sites.assets!.set(id, { type, data });
+          assets[path] = id;
+        }
+        const lost = named.filter(path => !assets[path]);
+        const change: Change = { ...next, id: before?.id ?? uid(), on: true, at: Date.now(), ...(Object.keys(assets).length && { assets }) };
         if (compiled || before?.build) await sites.builds!.set(change.id, compiled);
         // Saving something means wanting to see it, so a site shown in its original form changes back.
         await sites.set(place, [...rest.map(({ paused: _, ...other }) => other), change]);
@@ -363,6 +377,7 @@ export function makeTools(options: Options) {
           if (mine?.logs.length) report += `\nLog:\n${mine.logs.join('\n')}`;
         }
         if (change.build) report += ` Compiled to ${Math.round(change.build.bytes / 1024)} kB${change.build.libraries.length ? ` with ${change.build.libraries.map(item => `${item.name}@${item.version}`).join(', ')}` : ''}.`;
+        if (lost.length && sites.assets) report += ` No file of the user is called ${lost.join(', ')}, so that was left as an address of the site. See ls /files.`;
         return say(`Saved and applied.${report}${missing.length ? ` These selectors match nothing on this page: ${missing.join(' ; ')}` : ''}\n${trace.review === 'due' ? `Now test it with review (see /skills/ui-review.md).` : `Check the result${hasCode(change) ? ', also after reloading the page' : ''}.`}`, missing.length > 0 || broken);
       }),
     define('save_tool', 'Save tool', `Save a script as a reusable tool for the current site. It becomes a tool named site_<name> here from then on. ${scriptHelp}`,
@@ -401,7 +416,7 @@ export function makeTools(options: Options) {
           return say(`Copied ${copy.entries.length} files${copy.sources ? `, ${copy.sources} of them original sources under /site/_sources` : ''}.${apart ? ` ${apart}` : ''}\n${await files.shell(place, 'tree -L 2 /site | head -n 50')}` +
             (copy.skipped.length ? `\n\nNot copied:\n${copy.skipped.slice(0, 15).join('\n')}${copy.skipped.length > 15 ? `\n… ${copy.skipped.length - 15} more` : ''}` : ''));
         }),
-      define('shell', 'Shell', 'Search and read the workspace of the current site with shell commands. /site is a copy of the site’s code (the page, pictures and fonts too after clone_site), with bundled code taken apart into readable files under /site/_modules, /mods/<name> is your code for this site, /notes is yours for findings worth keeping. ls, tree, find, cat, head, tail, sed -n, grep -rnoE, wc, sort, uniq, cut, tr, joined with | ; &&. "pretty file" breaks minified code into lines. Read only.' + (options.design ? ' /skills has guides for design work and /kit the interface components; both come with ' + brand + '.' : ''),
+      define('shell', 'Shell', 'Search and read the workspace of the current site with shell commands. /site is a copy of the site’s code (the page, pictures and fonts too after clone_site), with bundled code taken apart into readable files under /site/_modules, /files has what the user gave you (pictures, fonts, documents), /mods/<name> is your code for this site, /notes is yours for findings worth keeping. ls, tree, find, cat, head, tail, sed -n, grep -rnoE, wc, sort, uniq, cut, tr, joined with | ; &&. "pretty file" breaks minified code into lines. Read only.' + (options.design ? ' /skills has guides for design work and /kit the interface components; both come with ' + brand + '.' : ''),
         object({ command: text }, ['command']),
         async (args, signal) => { const place = await origin(); await mirror(place); const apart = /\/site/.test(args.command) ? await ready(place, signal) : ''; return say((apart ? `(${apart})\n` : '') + await files.shell(place, args.command) || '(no output)'); }),
       define('write_file', 'Write file', `Write a workspace file under /mods or /notes.${host.code ? ` A change to the site is a folder /mods/<name>/ with any of: style.css; inserts.json ([{selector, position, html}]); mod.json ({"path": "/only/here"}); functions/<camelCase>.js, a function body starting with comments: a description, "// @param name meaning" lines, and "// @writes" if it changes data; main.js: ${modHelp}${options.build ? `\n${buildHelp}` : ''}\nNothing changes on the page until customize action="apply".` : ''}`,
@@ -429,10 +444,10 @@ export function makeTools(options: Options) {
           await files.write(place, [...now].map(([path, text]) => ({ path, text })));
           return written(`Edited ${[...now.keys()].join(', ')}.`, args.apply, signal);
         }));
-    if (options.vision()) base.push(define('view_image', 'View image', 'Look at a copied PNG, JPEG, GIF or WebP file.', object({ path: text }, ['path']), async args => {
+    if (options.vision()) base.push(define('view_image', 'View image', 'Look at a PNG, JPEG, GIF or WebP file of the workspace: one the user gave under /files, or a copied one under /site.', object({ path: text }, ['path']), async args => {
       const entry = await files.read(await origin(), args.path);
       const kind = /\.(png|jpe?g|gif|webp)$/i.exec(tidy(args.path))?.[1]?.toLowerCase().replace('jpg', 'jpeg') ?? /^image\/(png|jpeg|gif|webp)/.exec(entry?.type ?? '')?.[1];
-      if (!entry?.bytes || !kind) return say('That is not a copied picture.', true);
+      if (!entry?.bytes || !kind) return say('There is no such picture.', true);
       if (entry.bytes.length > 3_000_000) return say('That picture is too large to view.', true);
       let binary = '';
       for (let i = 0; i < entry.bytes.length; i += 8192) binary += String.fromCharCode(...entry.bytes.subarray(i, i + 8192));
@@ -540,6 +555,22 @@ export function makeTools(options: Options) {
       }));
   }
 
+  if (host.draws) base.push(define('draw', 'Draw on the page', 'Explain something on the page in front of the user, like a teacher at a board: your face flies to the thing, says a sentence beside it and draws on the page. For "teach me", "show me how", "where is", "explain this page". Nothing on the site changes, the user can go on clicking, and everything goes away when they are done. One step for a single thing; for more, up to 8 steps, which the user goes through at their own pace. Look at the page first, so that you point at what is really there. It only works on the page that is open.',
+    object({ steps: { type: 'array', minItems: 1, maxItems: 8, items: object({
+      say: { ...text, description: 'What you say beside it: one or two short sentences, as a friend would explain it' },
+      marks: { type: 'array', minItems: 1, maxItems: 5, description: 'Drawn in this order. The first is what the step is about; the page scrolls to it', items: object({
+        kind: { type: 'string', enum: ['circle', 'box', 'underline', 'highlight', 'arrow', 'number', 'label', 'path'], description: 'circle and box: around it. arrow: to it, from you or from "from". number: a small numbered badge on it. label: only its text. path: a free line along "points"' },
+        at: { ...text, description: 'What it belongs to: a reference, a visible name, words on the page, a CSS selector, or a point "x,y" of the screenshot' },
+        from: { ...text, description: 'With arrow: where it starts, if it joins two things' }, text: { ...text, description: 'One to four words written beside it' },
+        points: { ...text, description: 'With path: "x,y x,y …" in pixels from the top left corner of what it belongs to' }, color: { type: 'string', enum: ['tomato', 'apples', 'pottery', 'basil'] },
+      }, ['kind', 'at']) } }, ['say', 'marks']) } }, ['steps']),
+    async (args: { steps: Drawing }) => {
+      const steps = args.steps.slice(0, 8).map(step => ({ say: String(step.say ?? '').slice(0, 320), marks: (step.marks ?? []).slice(0, 5).map(mark => ({ ...mark, at: String(mark.at), ...(mark.text && { text: String(mark.text).slice(0, 40) }) })) })).filter(step => step.say && step.marks.length);
+      if (!steps.length) return say('Each step needs say and at least one mark.', true);
+      const { missing } = await host.page('draw', { steps });
+      if (missing.some(item => item.startsWith('1: '))) return say(`Nothing was drawn: the first step points at something that is not on this page (${missing.map(item => item.replace(/^\d+: /, '')).join(', ')}). Read the page and name what is there.`, true);
+      return say(`The user sees ${steps.length === 1 ? 'it' : `step 1 of ${steps.length} and goes on by themselves`} now, in place of the chat.${missing.length ? ` Not on the page yet, and looked for again at their step: ${missing.join('; ')}.` : ''} Your words are beside the drawing already, so do not repeat them: end with one short bubble, such as an offer to do it for them.`);
+    }));
   if (options.design && files && host.code) base.push(define('start_design', 'Start a design', 'Always the first call for design work, new or changed, beyond a small tweak. Returns in one go everything it takes: the design guides, every component of @anybot/kit with its types, what is saved on this site with the files of the change you name, how the page is laid out, its controls, and a picture of it.',
     object({ name: { ...text, description: 'Name of the change, existing or new' }, charts: { type: 'boolean', description: 'Also the guide for networks, graphs and charts' } }, ['name']),
     async (args: { name: string; charts?: boolean }, signal) => {

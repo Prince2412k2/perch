@@ -5,19 +5,21 @@ import type { SiteTool } from '../learn';
 import { modelLabel, shortModel, type ModelChoice } from '../labels';
 import type { Row } from '../history';
 import type { Run } from '../learn';
-import { Timeline } from './Timeline';
+import { Menu, type Tab } from './Menu';
 import type { Command, Line, Panel, View } from '../session';
 import { paused, type Change } from '../site';
 import type { FileStats } from '../files';
-import { clamp, Icon, IconButton, type IconName } from './art';
+import { clamp, Icon, IconButton, reduced, type IconName } from './art';
 import { beats } from './beats';
 import { createFace, type Mood } from './face';
 import { ball, createBody, createThrow, least, usual, type Body, type Kind } from './motion';
 import { filesIn, readFile, Thumb } from './pictures';
-import { Sky } from './sky';
-import { Status, Steps, Talk, turns } from './talk';
+import { Paint, toneOf } from './paint';
+import { Steps, Talk, Thinking, turns } from './talk';
 
-export type Site = { origin: string; changes: Change[]; tools: SiteTool[]; files?: FileStats; versions?: Row[]; learned?: Run[] };
+export type Site = { origin: string; changes: Change[]; tools: SiteTool[]; files?: FileStats; versions?: Row[]; learned?: Run[];
+  /** What it can do on every site: its guides, and its tools. */
+  skills?: { id: string; name: string }[]; abilities?: { name: string; label: string }[] };
 export type SiteCommand = { type: 'toggle-change' | 'toggle-all' | 'remove-change' | 'forget-tool' | 'clear-files' | 'restore' | 'forget-learned'; id: string };
 export type ModelCommand = { type: 'models' } | { type: 'model'; id: string };
 export type UiCommand = Command | SiteCommand | ModelCommand;
@@ -26,15 +28,15 @@ export type PageTool = 'pick' | 'draw';
 export type Mode = { hint: string; buttons: { icon?: IconName; pen?: string; label: string; on?: boolean; run(): void }[]; cancel(): void; done(): void };
 export type Props = {
   view: View; site?: Site; surface: 'overlay' | 'panel'; name?: string; models?: ModelChoice[];
-  send(command: UiCommand): void; connect(): void; start(tool: PageTool): void; canDraw?: boolean; mode?: Mode; hidden?: boolean;
+  send(command: UiCommand): void; connect(): void; start(tool: PageTool): void; canDraw?: boolean; mode?: Mode; hidden?: boolean; /** Out on the page, explaining something. */ away?: boolean;
   /** Tells the eyes where on the page something is being done. */
   watch?(look: (x: number, y: number) => void): void;
 };
 
-const approvals: { id: View['mode']; name: string; note: string }[] = [
-  { id: 'risky', name: 'Ask before risky actions', note: 'Deleting, sending, buying and the like' },
-  { id: 'all', name: 'Ask before every action', note: 'Each click and each entry' },
-  { id: 'off', name: 'Never ask', note: 'It decides everything on its own' },
+const approvals: { id: View['mode']; name: string; icon: IconName }[] = [
+  { id: 'risky', name: 'Ask before risky actions', icon: 'shield' },
+  { id: 'all', name: 'Ask before every action', icon: 'every' },
+  { id: 'off', name: 'Never ask', icon: 'never' },
 ];
 const starters = ['Sum up this page', 'Give this site a new look'];
 
@@ -45,56 +47,40 @@ function Entry({ line }: { line: Line }) {
     {line.text && <article class="row me user"><div class="pill">{line.text}</div></article>}</>;
 }
 
-/** Whether something was ever changed on this site: only then is there a menu for it. */
-const changed = (site?: Site) => !!site?.changes.length;
-/** What it keeps about a site without having changed it. */
-const kept = (site?: Site) => !!site?.learned?.length || !!site?.tools.length || !!site?.files?.count;
+/** The functions that changes added to this site. */
+export const functionsIn = (site: Site) => site.changes.filter(change => change.on).flatMap(change => change.functions ?? []);
 
-/** Only what there is. A part with nothing in it is not mentioned. */
-function SiteSheet({ site, send, close }: { site: Site; send: Props['send']; close(): void }) {
-  const off = paused(site.changes), learned = site.learned ?? [];
-  return <div class="sheet site" role="region" aria-label="This site">
-    <header><IconButton name="back" label="Back to chat" onClick={close}/><strong>{changed(site) ? 'This site' : 'Kept from this site'}</strong></header>
-    <div class="parts">
-      {!!site.changes.length && <section><h3>Changes</h3>
-        <div class="item"><label><input type="checkbox" role="switch" checked={!off} onChange={() => send({ type: 'toggle-all', id: '' })}/><span><strong>Show my changes</strong></span></label></div>
-        {site.changes.map(change => <div class="item" key={change.id}>
-          <label><input type="checkbox" disabled={off} checked={change.on} onChange={() => send({ type: 'toggle-change', id: change.id })}/><span>{change.name}{(change.js || change.build || !!change.functions?.length) && <small>Runs code{change.build?.libraries.length ? ` with ${change.build.libraries.map(item => item.name).join(', ')}` : ''}{change.functions?.length ? `, adds ${change.functions.map(item => item.name).join(', ')}` : ''}</small>}</span></label>
-          <button type="button" onClick={() => send({ type: 'remove-change', id: change.id })}>Delete</button></div>)}</section>}
-      {!!learned.length && <section><h3>Learned here</h3><details><summary>{learned.length} past {learned.length === 1 ? 'task' : 'tasks'}</summary>
-        {learned.map(run => <div class="item" key={run.at}><div><span>{run.goal}</span><small class="brief" title={run.shape}>{run.shape}</small></div>
-          <button type="button" onClick={() => send({ type: 'forget-learned', id: String(run.at) })}>Delete</button></div>)}
-        {learned.length > 1 && <div class="item"><div>All of them</div><button type="button" onClick={() => send({ type: 'forget-learned', id: '' })}>Delete all</button></div>}</details></section>}
-      {!!site.tools.length && <section><h3>Tools</h3>{site.tools.map(tool => <div class="item" key={tool.name}><div><span>{tool.name.replaceAll('_', ' ')}</span><small class="brief" title={tool.description}>{tool.description}</small></div>
-        <button type="button" onClick={() => send({ type: 'forget-tool', id: tool.name })}>Delete</button></div>)}</section>}
-      {!!site.files?.count && <section><h3>Copy of the site’s code</h3><div class="item"><div>{site.files.count} {site.files.count === 1 ? 'file' : 'files'}, {(site.files.bytes / 1048576).toFixed(1)} MB</div>
-        <button type="button" onClick={() => send({ type: 'clear-files', id: '' })}>Delete</button></div></section>}
-    </div>
-  </div>;
+/** Stays for a moment after it is closed, so that it can go softly. */
+function Popup({ open, class: name, children, ...rest }: { open: boolean; class: string; children: ComponentChildren; [more: string]: unknown }) {
+  const [here, stay] = useState(open), kept = useRef(children);
+  if (open) kept.current = children;
+  useEffect(() => { if (open) { stay(true); return; } const timer = setTimeout(() => stay(false), reduced.matches ? 0 : 130); return () => clearTimeout(timer); }, [open]);
+  return open || here ? <div class={`popup ${name}${open ? '' : ' going'}`} inert={!open} {...rest}>{kept.current}</div> : null;
 }
 
 /** Any model of the connected account. What is typed can also be used as it is, for a model that is not listed yet. */
 function ModelMenu({ account, models, choose, settings }: { account: NonNullable<View['account']>; models?: ModelChoice[]; choose(id: string): void; settings(): void }) {
   const [find, setFind] = useState(''), [at, move] = useState(0);
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null);
   const wanted = find.trim().toLowerCase().split(/\s+/);
   const known = models ?? [];
   const all = known.some(item => item.id === account.model) ? known : [{ id: account.model, name: modelLabel(account.model) }, ...known];
+  // A short list needs no search.
+  const long = all.length > 7;
   const found = all.filter(item => wanted.every(part => `${item.name} ${item.id}`.toLowerCase().includes(part)))
     .sort((a, b) => Number(b.id === account.model) - Number(a.id === account.model)).slice(0, 80);
   const shown = !found.length && find.trim() ? [{ id: find.trim(), name: `Use “${find.trim()}”` }] : found;
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [at]);
-  return <div class="menu models" role="dialog" aria-label="Model">
-    <input value={find} placeholder="Find a model" aria-label="Find a model" spellcheck={false} autoComplete="off" ref={node => { if (node && !node.dataset.seen) { node.dataset.seen = 'yes'; node.focus({ preventScroll: true }); } }}
-      onInput={event => { setFind(event.currentTarget.value); move(0); }}
-      onKeyDown={event => {
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); move(clamp(at + (event.key === 'ArrowDown' ? 1 : -1), 0, shown.length - 1)); }
-        if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); if (shown[at]) choose(shown[at]!.id); }
-      }}/>
-    <div ref={list} role="listbox" aria-label="Models">{shown.map((item, i) => <button type="button" role="option" class={i === at ? 'pick at' : 'pick'} key={item.id} aria-selected={item.id === account.model} title={item.id} onClick={() => choose(item.id)}>
-      <span>{item.name}</span>{item.id === account.model && <Icon name="check"/>}</button>)}</div>
+  useEffect(() => { (box.current?.querySelector<HTMLElement>('input') ?? box.current)?.focus({ preventScroll: true }); }, [long]);
+  return <div class="models" ref={box} tabIndex={-1} onKeyDown={event => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); move(clamp(at + (event.key === 'ArrowDown' ? 1 : -1), 0, shown.length - 1)); }
+    if (event.key === 'Enter' && !event.isComposing && !(event.target instanceof HTMLButtonElement)) { event.preventDefault(); if (shown[at]) choose(shown[at]!.id); }
+  }}>
+    {long && <input value={find} placeholder="Find a model" aria-label="Find a model" spellcheck={false} autoComplete="off" onInput={event => { setFind(event.currentTarget.value); move(0); }}/>}
+    <div class="list" ref={list} role="listbox" aria-label="Models">{shown.map((item, i) => <button type="button" role="option" class={i === at ? 'pick at' : 'pick'} key={item.id} aria-selected={item.id === account.model} title={item.id} onPointerMove={() => { if (at !== i) move(i); }} onClick={() => choose(item.id)}>
+      <span>{item.name}</span></button>)}</div>
     {!models && <p role="status">Loading the list…</p>}
-    <button type="button" class="pick more" onClick={settings}><span>{account.provider} account</span></button>
+    <button type="button" class="pick more" onClick={settings}><span>{account.provider}</span></button>
   </div>;
 }
 
@@ -111,9 +97,8 @@ function useRoom() {
   return room;
 }
 
-export function App({ view, site, surface, name = brand, models, send, start, connect, canDraw, mode, hidden, watch }: Props) {
+export function App({ view, site, surface, name = brand, models, send, start, connect, canDraw, mode, hidden, away, watch }: Props) {
   const [draft, edit] = useState(view.draft);
-  const [sheet, setSheet] = useState(false);
   const [menu, setMenu] = useState<'model' | 'mode'>();
   const [moving, move] = useState<Panel>();
   const [more, setMore] = useState(false);
@@ -132,7 +117,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   const room = useRoom();
   const patch = (value: Extract<Command, { type: 'ui' }>['patch']) => send({ type: 'ui', patch: value });
 
-  const overlay = surface === 'overlay', open = !overlay || view.panel.open && !view.aside, busy = view.status === 'running';
+  const overlay = surface === 'overlay', open = !overlay || view.panel.open && !view.aside && !away, busy = view.status === 'running';
   const [shown, show] = useState(open);
   // Only what is said from now on arrives piece by piece.
   const seen = useRef({ shown: false, count: 0, known: 0 }), end = view.lines.at(-1)?.id ?? 0;
@@ -143,9 +128,9 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   const said = () => face.nudge(55, 1);
   useEffect(() => { if (open) { show(true); return; } const timer = setTimeout(() => show(false), 800); return () => clearTimeout(timer); }, [open]);
 
-  // The last thing in it was deleted, or the panel moved on to a site without any.
-  const empty = !changed(site) && !kept(site);
-  useEffect(() => { if (empty) setSheet(false); }, [empty]);
+  /** Kept with the chat's place, so that the menu is still open on the page that a version leads to. */
+  const tab = open && site && !view.approval ? view.panel.menu : undefined;
+  const setTab = (next?: Tab) => { if (view.panel.menu !== next) patch({ panel: { ...view.panel, menu: next } }); };
 
   // ---- Mood: the face shows what is going on.
   const state = useRef<Mood | undefined>(undefined);
@@ -267,7 +252,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
     for (const one of found.slice(0, 8)) adding.current = adding.current.then(async () => {
       const taken = await readFile(one);
       if ('problem' in taken) { warn(taken.problem); feel('oops', 2600); return; }
-      send('image' in taken ? { type: 'image', image: taken.image } : { type: 'file', file: taken.file });
+      send('image' in taken ? { type: 'image', image: taken.image, file: taken.file } : { type: 'file', file: taken.file });
       if (!state.current) feel('wink', 900);
     }).catch(() => { warn('That could not be read.'); feel('oops', 2600); });
     adding.current = adding.current.then(() => field.current?.focus());
@@ -295,9 +280,9 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   }
   function setOpen(next: boolean) {
     openedHere.current = next;
-    setSheet(false); setMenu(undefined); setMore(false); setPeek('');
+    setMenu(undefined); setMore(false); setPeek('');
     if (next) face.nudge(40, 1.6); else face.blink();
-    patch({ panel: { ...view.panel, open: next }, ...(view.aside && { aside: false }) });
+    patch({ panel: { ...view.panel, open: next, menu: undefined }, ...(view.aside && { aside: false }) });
   }
 
   // ---- Place. It keeps its distance to the nearer side, and grows away from it.
@@ -387,35 +372,35 @@ export function App({ view, site, surface, name = brand, models, send, start, co
     : view.lines.length ? [] : starters.map(text => [text, () => say(text)]);
   /** The face reacts to where the decision is heading. Only when the pointer really moves: the button may have appeared under a resting one. */
   const mind = (next: Mood) => ({ onPointerMove: () => { if (view.approval && face.mood !== next) face.set(next); }, onPointerLeave: () => { if (view.approval) face.set('ask'); } });
+  const asking = approvals.find(item => item.id === view.mode)!;
   const tools = (key: string, label: string, icon: IconName, run: () => void): ComponentChildren => <IconButton key={key} name={icon} label={label} onClick={() => { setMenu(undefined); setMore(false); run(); }}/>;
   const list = turns(view.lines), busyNow = busy && !view.approval, ended = list.at(-1);
 
-  const classes = ['shell', side, kind === 'peek' && 'peek', open && overlay && 'open', !overlay && 'panel open', mode && 'tool', big && 'big', overlay && room.height < 400 && 'short', moving && 'moving', hidden && 'shy'].filter(Boolean).join(' ');
-  return <><div class={classes} ref={shell} data-mood={mood} onDragOver={over} onDrop={dropped} onPointerDown={wake} onKeyDown={event => {
+  const classes = ['shell', side, kind === 'peek' && 'peek', open && overlay && 'open', !overlay && 'panel open', mode && 'tool', big && 'big', overlay && room.height < 400 && 'short', moving && 'moving', (hidden || away) && 'shy'].filter(Boolean).join(' ');
+  return <><div class={classes} ref={shell} data-mood={mood} data-tone={toneOf(mood)} onDragOver={over} onDrop={dropped} onPointerDown={wake} onKeyDown={event => {
     wake();
     if (event.key !== 'Escape' || mode) return;
-    if (menu || more) { setMenu(undefined); setMore(false); field.current?.focus(); } else if (sheet) setSheet(false); else if (big) resize(false); else if (overlay && open) setOpen(false);
+    if (menu || more) { setMenu(undefined); setMore(false); field.current?.focus(); } else if (tab) setTab(); else if (big) resize(false); else if (overlay && open) setOpen(false);
   }}>
-    <Sky mood={mood} width={Math.ceil(overlay ? size.w : room.width)} height={Math.ceil(overlay ? size.h : room.height)}/>
+    <Paint mood={mood} width={Math.ceil(overlay ? size.w : room.width)} height={Math.ceil(overlay ? size.h : room.height)}/>
     <button type="button" class="face" aria-label="Poke the assistant" tabIndex={open && !mode ? 0 : -1} onPointerDown={event => drag(event as any)}
       onClick={tap(() => { if (state.current) face.blink(); else { clearTimeout(calm.current); face.poke(); } })} ref={node => { if (node && face.node.parentNode !== node) node.append(face.node); }}/>
     <section class="in" role="dialog" aria-label={name} inert={!open || !!mode}>{shown && <>
       {open && !mode && <div class="grab" onPointerDown={event => drag(event as any)} onDblClick={() => overlay && !phone && resize(!big)} aria-hidden="true"/>}
       <div class="corner first">
-        {!!view.lines.length && <IconButton name="compose" label="New chat" onClick={() => { send({ type: 'clear' }); setSheet(false); feel('hello', 1400); }}/>}
-        {changed(site) && <IconButton name="site" label="This site" aria-pressed={sheet} onClick={() => setSheet(!sheet)}/>}</div>
+        {!!view.lines.length && <IconButton name="compose" label="New chat" onClick={() => { send({ type: 'clear' }); setTab(); feel('hello', 1400); }}/>}
+        {site && !gate && <IconButton name="menu" label="Menu" aria-pressed={!!tab} onClick={() => setTab(tab ? undefined : 'history')}/>}</div>
       <div class="corner last">
         {!!site?.changes.length && <IconButton name={off ? 'hidden' : 'eye'} label={off ? 'Show my changes' : 'Show original site'} aria-pressed={!off} onClick={() => send({ type: 'toggle-all', id: '' })}/>}
         {overlay && !phone && <IconButton name={big ? 'smaller' : 'bigger'} label={big ? 'Make it smaller' : 'Make it bigger'} onClick={() => resize(!big)}/>}
         {overlay && <IconButton name="close" label="Close chat" onClick={() => setOpen(false)}/>}</div>
-      {(site?.versions?.length ?? 0) > 1 && !gate && <Timeline rows={site!.versions!} room={(overlay ? size.w : room.width) - 28} busy={busy} go={id => send({ type: 'restore', id })}/>}
       <main class="log" ref={feed} tabIndex={0} aria-label="Conversation" onScroll={event => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div class="rows" ref={rows}>
         {gate ? <div class="row them"><div class="card"><strong>{gate.title}</strong><p>{gate.text}</p></div></div> : <>
-          {!view.lines.length && <p class="row them">Hi! What can I do for you?</p>}
-          {list.map(turn => 'steps' in turn ? <Steps key={turn.key} lines={turn.steps} now={busyNow && turn === ended && !view.partial ? view.activity || 'Thinking' : undefined}/>
+          {!view.lines.length && <article class="row them text"><div class="bubble"><p>Hi! What can I do for you?</p></div></article>}
+          {list.map(turn => 'steps' in turn ? <Steps key={turn.key} lines={turn.steps} icons={view.icons} now={busy && turn === ended && !view.partial ? view.thought || '' : undefined}/>
             : turn.line.kind === 'text' ? <Talk key={turn.key} text={turn.line.text} fresh={turn.key > known} said={said}/> : <Entry key={turn.key} line={turn.line}/>)}
           {view.partial && <Talk key={(view.lines.at(-1)?.id ?? 0) + 1} text={view.partial} live fresh said={said}/>}
-          {busyNow && (view.partial || !ended || !('steps' in ended)) && <p class="row live"><Status text={view.partial ? 'Writing' : view.activity || 'Thinking'}/></p>}
+          {busyNow && (view.partial || !ended || !('steps' in ended)) && <div class="row steps live"><Thinking text={view.partial ? 'Writing' : view.thought || (/^(Condensing|The model)/.test(view.activity) ? view.activity : 'Thinking')} seed={view.lines.at(-1)?.id ?? 0}/></div>}
           {view.approval && <aside class="row them" aria-live="assertive" aria-label="Approval needed"><div class="card"><strong>{view.approval.title}?</strong>
             {view.approval.detail && (view.approval.detail.split('\n').length > 6 ? <pre>{view.approval.detail}</pre> : <p>{view.approval.detail}</p>)}</div></aside>}
           {view.status === 'paused' && <p class="row aside">I stopped before this was finished.</p>}
@@ -444,10 +429,11 @@ export function App({ view, site, surface, name = brand, models, send, start, co
               <div class="extra" inert={!more}><div>
                 {tools('pick', 'Select something on the page', 'pick', () => start('pick'))}
                 {canDraw && tools('draw', 'Draw on the page', 'draw', () => start('draw'))}
-                <IconButton name="shield" label={approvals.find(item => item.id === view.mode)!.name} aria-expanded={menu === 'mode'} aria-haspopup="true" onClick={() => setMenu(menu === 'mode' ? undefined : 'mode')}/>
-                {!changed(site) && kept(site) && tools('kept', 'Kept from this site', 'notes', () => setSheet(true))}</div></div>
+                <IconButton name={asking.icon} class={view.mode === 'off' ? 'asking loose' : 'asking'} label={asking.name} aria-expanded={menu === 'mode'} aria-haspopup="true" onClick={() => setMenu(menu === 'mode' ? undefined : 'mode')}/></div></div>
+          <Popup open={menu === 'mode' && more} class="for-asking" style={{ '--n': canDraw ? 3 : 2 }} role="radiogroup" aria-label="When to ask">{approvals.map(item => <IconButton key={item.id} name={item.icon} label={item.name} class={item.id === 'off' ? 'loose' : ''} role="radio" aria-checked={item.id === view.mode} data-tip={item.name}
+            onClick={() => { patch({ mode: item.id }); setMenu(undefined); }}/>)}</Popup>
               <div class="bar" onPointerDown={event => { if (event.target === event.currentTarget) { event.preventDefault(); field.current?.focus(); } }}>
-                <textarea ref={field} rows={1} value={draft} aria-label="Message" placeholder={more ? 'Ask' : view.approval ? 'Yes, no, or what to do instead' : busy ? 'Add or correct something' : mood === 'sleep' ? 'Zzz' : mood === 'bored' ? 'Still here if you need me' : mood === 'oops' ? 'Want to try that again?' : 'Ask, or give me a task'}
+                <textarea ref={field} rows={1} value={draft} aria-label="Message" placeholder={more ? 'Ask away' : view.approval ? 'Yes, no, or a change' : busy ? 'Add or correct something' : mood === 'sleep' ? 'Zzz' : mood === 'bored' ? 'Still here if you need me' : mood === 'oops' ? 'Want to try that again?' : 'Ask, or give me a task'}
                   onFocus={() => { setMenu(undefined); setMore(false); }} onInput={event => type(event.currentTarget.value)}
                   onKeyDown={event => {
                     if (event.isComposing || event.keyCode === 229) return;
@@ -455,19 +441,17 @@ export function App({ view, site, surface, name = brand, models, send, start, co
                   }}/>
                 {view.account?.provider && !more && !busyNow && <button type="button" class="model" aria-haspopup="true" aria-expanded={menu === 'model'} aria-label={`Model: ${modelLabel(view.account.model, models)}`} title={modelLabel(view.account.model, models)}
                   onClick={() => { if (menu !== 'model') send({ type: 'models' }); setMenu(menu === 'model' ? undefined : 'model'); }}>{shortModel(modelLabel(view.account.model, models))}</button>}
-                {menu === 'model' && !more && !busyNow && view.account && <ModelMenu account={view.account} models={models} settings={() => { setMenu(undefined); connect(); }}
-            choose={id => { setMenu(undefined); if (id !== view.account!.model) { send({ type: 'model', id }); feel('wink', 900); } field.current?.focus(); }}/>}
+                {view.account && <Popup open={menu === 'model' && !more && !busyNow} class="for-model" role="dialog" aria-label="Model"><ModelMenu account={view.account} models={models} settings={() => { setMenu(undefined); connect(); }}
+                  choose={id => { setMenu(undefined); if (id !== view.account!.model) { send({ type: 'model', id }); feel('wink', 900); } field.current?.focus(); }}/></Popup>}
                 <div class="go">{busyNow && <button type="button" class="stop" aria-label="Stop" title="Stop" onClick={() => send({ type: 'stop' })}><Icon name="stop"/></button>}
                   <button class={busyNow && !filled ? 'send away' : 'send'} aria-label="Send" title="Send" disabled={!filled}><Icon name="send"/></button></div>
               </div>
             </div>
           </form>
-          {menu === 'mode' && <div class="menu modes" role="dialog" aria-label="When to ask"><div role="listbox">{approvals.map(item => <button type="button" role="option" class="pick" key={item.id} aria-selected={item.id === view.mode} onClick={() => { patch({ mode: item.id }); setMenu(undefined); }}>
-            <span>{item.name}<small>{item.note}</small></span>{item.id === view.mode && <Icon name="check"/>}</button>)}</div></div>}
         </>}
       </div>
       {held && <div class="drop"><Icon name="notes"/></div>}
-      {sheet && site && (changed(site) || kept(site)) && <SiteSheet site={site} send={send} close={() => setSheet(false)}/>}
+      {tab && site && <Menu site={site} tab={tab} busy={busy} send={send} open={setTab} close={() => setTab()}/>}
     </>}</section>
     {mode && <div class="toolbar"><span role="status">{mode.hint}</span><div class="toolbar-kit">
       {mode.buttons.map(item => item.pen ? <button type="button" key={item.label} class="pen" style={{ '--pen': item.pen }} aria-label={item.label} aria-pressed={!!item.on} onClick={item.run}/>

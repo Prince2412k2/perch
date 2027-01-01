@@ -10,6 +10,7 @@ import { App, type Mode, type PageTool, type Site, type UiCommand } from './App'
 import { Drawer } from './Drawer';
 import { Picker } from './Picker';
 import { shrink } from './pictures';
+import { Lesson, type LessonStep } from './Lesson';
 import { Working, type Work } from './Working';
 import { brand } from '../brand';
 import css from './ui.css?inline';
@@ -30,6 +31,8 @@ export function mount(surface: Surface) {
   let tool: PageTool | undefined, mode: Mode | undefined, hidden = false;
   /** Set from the first thing the agent does on this very page until its task ends. */
   let work: Work | undefined, shy: ReturnType<typeof setTimeout> | undefined;
+  /** What it explains on the page right now. The chat waits in the corner for it to come back. */
+  let lesson: { steps: LessonStep[]; id: number } | undefined;
   let redraw = () => {};
   let look = (_x: number, _y: number) => {};
   const watch = (next: typeof look) => { look = next; };
@@ -91,6 +94,9 @@ export function mount(surface: Surface) {
     start();
   }
 
+  const teach = (steps: LessonStep[]) => { lesson = { steps, id: (lesson?.id ?? 0) + 1 }; redraw(); };
+  const home = () => { const { side = 'right', x = 20, y = 20 } = view!.panel.side ? view!.panel : {}; const from = Math.max(8, Math.min(x, innerWidth - 68)) + 30; return { x: side === 'right' ? document.documentElement.clientWidth - from : from, y: innerHeight - Math.max(8, Math.min(y, innerHeight - 68)) - 30 }; };
+
   function Root() {
     const [, count] = useState(0);
     useEffect(() => { redraw = () => count(value => value + 1); redraw(); }, []);
@@ -99,8 +105,9 @@ export function mount(surface: Surface) {
       {tool === 'pick' && <Picker host={host} corner={{ side: view.panel.side ?? 'right', x: view.panel.side ? view.panel.x ?? 20 : 20, y: view.panel.side ? view.panel.y ?? 20 : 20 }} bar={bar} cancel={() => start()} preview={preview} attach={items => { attach(items); start(); }}
         save={(name, rule) => { surface.keep({ id: uid(), name, css: rule, inserts: [], path: '/', on: true, at: Date.now() }); start(); }}/>}
       {tool === 'draw' && <Drawer host={host} bar={bar} cancel={() => start()} finish={marked => void finishDrawing(marked)}/>}
-      {work && view.status === 'running' && <Working work={hidden ? { ...work, still: true } : work} name={surface.name ?? brand} waiting={!!view.approval} closed={!tool && (!view.panel.open || !!view.aside)} stop={() => surface.send({ type: 'stop' })}/>}
-      <App view={view} site={site} models={models} surface="overlay" name={surface.name} send={send} connect={surface.connect} start={start} canDraw={!!surface.snap} mode={tool && mode} hidden={hidden} watch={watch}/>
+      {lesson && !view.approval && !tool && <Lesson key={lesson.id} steps={lesson.steps} home={home()} end={() => { lesson = undefined; redraw(); }}/>}
+      {work && !lesson && view.status === 'running' && <Working work={hidden ? { ...work, still: true } : work} name={surface.name ?? brand} waiting={!!view.approval} closed={!tool && (!view.panel.open || !!view.aside)} stop={() => surface.send({ type: 'stop' })}/>}
+      <App view={view} site={site} models={models} surface="overlay" name={surface.name} send={send} connect={surface.connect} start={start} canDraw={!!surface.snap} mode={tool && mode} hidden={hidden} away={!!lesson && !view.approval && !tool} watch={watch}/>
     </div>;
   }
   render(<><style>{css}</style><Root/></>, root);
@@ -120,7 +127,7 @@ export function mount(surface: Surface) {
     site(next: Site) { site = next; redraw(); },
     changes(next: Change[]) { saved = next; surface.changes.update(next); },
     models(next: ModelChoice[]) { models = next; redraw(); },
-    start,
+    start, teach,
     /** Runs a command on the page, with the eyes on whatever it is about. */
     async follow<T>(command: string, result: Promise<T>): Promise<T> {
       if (!work) { work = { still: false, presses: 0 }; redraw(); }

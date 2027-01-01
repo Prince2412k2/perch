@@ -1,5 +1,5 @@
 * { box-sizing:border-box }
-:root { --ink:#1b1a19; --white:#fffdf8; --c:#f9d65c; --veil:#1b1a1914; color-scheme:light }
+:root { --ink:#1d1a15; --white:#fffdf7; --c:#d6d2a5; --veil:#1b1a1914; color-scheme:light }
 body { margin:0; width:374px; background:var(--c); color:var(--ink); font:500 15px/1.45 ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif; -webkit-font-smoothing:antialiased }
 header { display:flex; align-items:center; gap:10px; padding:16px 20px 6px; font-size:17px }
 header span { margin-left:auto; padding:4px 12px; border-radius:14px; font-size:13px; font-weight:600; background:var(--veil) }

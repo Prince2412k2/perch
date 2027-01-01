@@ -1,5 +1,5 @@
 import { createPage } from '../../lib/page';
-import { applyChanges, siteKey, type Change } from '../../lib/site';
+import { applyChanges, assetKey, assetsOf, filled, siteKey, type Asset, type Change } from '../../lib/site';
 import { mount } from '../../lib/ui/mount';
 
 export default defineContentScript({
@@ -23,7 +23,15 @@ export default defineContentScript({
         return new Blob([Uint8Array.from(atob(data), char => char.charCodeAt(0))], { type: 'image/jpeg' });
       },
     });
-    const page = createPage(() => ui.host);
+    const page = createPage(() => ui.host, false, steps => ui.teach(steps));
+    let turn = 0;
+    /** With the pictures they name put in. Those lie beside the changes, and are fetched only where there are any. */
+    async function show(list: Change[]) {
+      const now = ++turn, wanted = assetsOf(list);
+      if (!wanted.length) return ui.changes(list);
+      const found = await browser.storage.local.get(wanted.map(assetKey));
+      if (now === turn) ui.changes(filled(list, Object.fromEntries(wanted.map(id => [id, found[assetKey(id)] as Asset | undefined]))));
+    }
 
     function connect() {
       if (port || ctx.isInvalid) return;
@@ -63,9 +71,9 @@ export default defineContentScript({
       return true;
     });
     browser.storage.onChanged.addListener((updated, area) => {
-      if (area === 'local' && updated[key]) ui.changes((updated[key].newValue ?? []) as Change[]);
+      if (area === 'local' && updated[key]) void show((updated[key].newValue ?? []) as Change[]);
     });
     if (document.visibilityState === 'visible') connect();
-    ui.changes(((await browser.storage.local.get(key))[key] ?? []) as Change[]);
+    await show(((await browser.storage.local.get(key))[key] ?? []) as Change[]);
   },
 });

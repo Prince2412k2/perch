@@ -18,7 +18,19 @@ export const tweakCss = (selector: string, tweaks: Tweaks) => Object.keys(tweaks
 
 export function Ring({ el, label, hover }: { el: HTMLElement; label?: string; hover?: boolean }) {
   const box = el.getBoundingClientRect();
-  return <div class={`ring${hover ? ' hover' : ''}${box.top < 40 ? ' low' : ''}`} style={{ left: `${box.left - 4}px`, top: `${box.top - 4}px`, width: `${box.width + 8}px`, height: `${box.height + 8}px` }}>{label && <span>{label}</span>}</div>;
+  return <div class={`ring${hover ? ' hover' : ''}${box.top < 40 ? ' low' : ''}`} style={{ left: `${box.left - 3}px`, top: `${box.top - 3}px`, width: `${box.width + 6}px`, height: `${box.height + 6}px` }}>{label && <span style={{ left: `${Math.max(-box.left + 6, -2)}px` }}>{label}</span>}</div>;
+}
+const kinds: Record<string, string> = { a: 'Link', button: 'Button', img: 'Picture', picture: 'Picture', svg: 'Drawing', p: 'Text', span: 'Text', li: 'List item', ul: 'List', ol: 'List', input: 'Field', textarea: 'Field', select: 'Choice', table: 'Table', tr: 'Row', td: 'Cell', th: 'Cell', nav: 'Navigation', header: 'Header', footer: 'Footer', main: 'Main part', form: 'Form', video: 'Video', iframe: 'Frame', label: 'Label', canvas: 'Drawing', section: 'Section', article: 'Article', body: 'Whole page' };
+/** What a click would take, in a word and with its first words. */
+export function called(el: HTMLElement) {
+  const kind = /^h[1-6]$/.test(el.localName) ? 'Heading' : kinds[el.localName] ?? 'Box';
+  const text = (el.getAttribute('aria-label') || el.getAttribute('alt') || (el.childElementCount < 4 ? el.textContent : '') || '').replace(/\s+/g, ' ').trim();
+  return text && kind !== 'Whole page' ? `${kind} · ${text.length > 28 ? `${text.slice(0, 27)}…` : text}` : kind;
+}
+/** What lies under a point of the window. Both the glow and the click go by this and nothing else. */
+export function under(host: Element, x: number, y: number): HTMLElement | undefined {
+  const el = document.elementsFromPoint(x, y).find(item => item !== host && item !== document.documentElement);
+  return el instanceof HTMLElement ? el : el?.closest<HTMLElement>('svg')?.parentElement ?? undefined;
 }
 
 export function Picker({ host, corner, bar, cancel, attach, preview, save }: PickerProps) {
@@ -29,44 +41,52 @@ export function Picker({ host, corner, bar, cancel, attach, preview, save }: Pic
   const [all, spread] = useState(false);
   const [, redraw] = useState(0);
   const active = picked[at];
-  const now = useRef({ picked, at });
+  const now = useRef({ picked, at }), pointer = useRef<{ x: number; y: number } | undefined>(undefined);
   now.current = { picked, at };
 
-  const select = (list: Chosen[], index: number) => { choose(list); focus(index); tune({}); spread(false); preview(''); hover(undefined); };
+  const framed = useRef<(x: number, y: number) => void>(() => {});
+  const select = (list: Chosen[], index: number) => { choose(list); focus(index); tune({}); spread(false); preview(''); };
   const done = () => { preview(''); const { picked: list } = now.current; if (list.length) attach(list.map(({ info, comment }) => ({ info, comment: comment.trim() }))); else cancel(); };
   const leave = () => { preview(''); cancel(); };
 
   // Before paint: once the picker is visible, no click may reach the site.
   useLayoutEffect(() => {
-    const under = (event: MouseEvent) => {
-      if (event.composedPath().includes(host)) return;
-      const el = document.elementsFromPoint(event.clientX, event.clientY).find(item => item !== host && item !== document.documentElement);
-      return el instanceof HTMLElement ? el : el?.closest<HTMLElement>('svg')?.parentElement ?? undefined;
-    };
-    const block = (event: Event) => {
-      if (event.composedPath().includes(host) || !event.isTrusted) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (event.type !== 'click') return;
-      const el = under(event as MouseEvent), { picked: list, at: current } = now.current;
+    /** Also without the mouse moving: pages scroll, load and rearrange under a pointer that rests. */
+    const aim = () => { const place = pointer.current; hover(place && under(host, place.x, place.y)); };
+    const point = (event: MouseEvent) => { pointer.current = event.composedPath().includes(host) ? undefined : { x: event.clientX, y: event.clientY }; aim(); };
+    const take = (x: number, y: number) => {
+      const el = under(host, x, y), { picked: list, at: current } = now.current;
       if (!el) return;
       const known = list.findIndex(item => item.el === el);
       if (known >= 0 && known === current) select(list.filter((_, i) => i !== known), list.length - 2);
       else if (known >= 0) select(list, known);
       else select([...list, { el, info: pick(el), comment: '' }].slice(-8), Math.min(7, list.length));
     };
-    const move = (event: MouseEvent) => hover(under(event));
+    framed.current = take;
+    const block = (event: Event) => {
+      if (event.composedPath().includes(host) || !event.isTrusted) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type !== 'click') return;
+      point(event as MouseEvent);
+      take((event as MouseEvent).clientX, (event as MouseEvent).clientY);
+    };
+    const gone = () => { pointer.current = undefined; hover(undefined); };
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); leave(); } };
-    const shift = () => redraw(count => count + 1);
+    const shift = () => { aim(); redraw(count => count + 1); };
+    const watch = setInterval(shift, 120);
     const events = ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick'];
     events.forEach(name => window.addEventListener(name, block, true));
-    window.addEventListener('mousemove', move, true);
+    window.addEventListener('mousemove', point, true);
+    document.documentElement.addEventListener('mouseleave', gone);
     window.addEventListener('keydown', key, true);
     window.addEventListener('scroll', shift, true);
     window.addEventListener('resize', shift);
     return () => {
+      clearInterval(watch);
+      document.documentElement.removeEventListener('mouseleave', gone);
       events.forEach(name => window.removeEventListener(name, block, true));
-      window.removeEventListener('mousemove', move, true);
+      window.removeEventListener('mousemove', point, true);
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('scroll', shift, true);
       window.removeEventListener('resize', shift);
@@ -103,8 +123,11 @@ export function Picker({ host, corner, bar, cancel, attach, preview, save }: Pic
 
   return <>
     <div class="marks">
-      {picked.map(item => <Ring el={item.el} label={item === active ? item.info.label : undefined}/>)}
-      {over && !picked.some(item => item.el === over) && <Ring el={over} label={over.localName} hover/>}
+      {/* A frame keeps the mouse to itself, so a clear pane over each passes on what happens there. */}
+      {[...document.querySelectorAll('iframe')].slice(0, 30).map((frame, i) => { const box = frame.getBoundingClientRect(); return box.width > 4 && box.height > 4 && <div key={i} class="pane" style={{ left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` }}
+        onMouseMove={event => { const { clientX: x, clientY: y } = event; pointer.current = { x, y }; hover(under(host, x, y)); }} onClick={event => framed.current(event.clientX, event.clientY)}/>; })}
+      {picked.map(item => <Ring el={item.el} label={item === active && item.el !== over ? called(item.el) : undefined}/>)}
+      {over && <Ring el={over} label={called(over)} hover/>}
     </div>
     {active && box && <form class="tune" key={at} style={{ left: `${Math.max(8, hides(near) && !hides(far) ? far : near)}px`, bottom: `${bottom}px` }}
       onSubmit={event => { event.preventDefault(); done(); }}>

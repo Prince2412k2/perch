@@ -10,14 +10,15 @@ import { cloneSite, type Sources } from '../lib/clone';
 import { workspace } from '../lib/files';
 import { unpacker } from '../lib/unpack';
 import { bundle, hasCode, modFolder, nothing, present } from '../lib/mods';
-import { realInput } from '../lib/input';
+import { realInput, redact } from '../lib/input';
+import { encode } from '../lib/picture';
 import { kv, within } from '../lib/kv';
 import { modelChoices, modelName, type Access } from '../lib/model';
 import '../lib/providers';
 import { signIn } from '../lib/oauth';
 import { createSession, type Attachment, type Command, type View } from '../lib/session';
 import { changeModel, getConnection, openSettings, replaceCredentials, saveSettings, settingsChanged } from '../lib/settings';
-import { buildKey, siteKey, togglePaused, type Change, type StoredBuild } from '../lib/site';
+import { assetKey, assetsOf, buildKey, siteKey, togglePaused, type Asset, type Change, type StoredBuild } from '../lib/site';
 import type { ModelCommand, PageTool, SiteCommand } from '../lib/ui/App';
 
 type Port = ReturnType<typeof browser.runtime.connect>;
@@ -121,6 +122,7 @@ export default defineBackground(() => {
   }
 
   const host: Host & { pageItself: Host['page'] } = {
+    draws: true,
     async page(command, arg) {
       const { id } = await tab() as { id?: number }, given = arg as any;
       const named = given?.ref ?? given?.target ?? (command === 'scroll' ? given?.inside ?? given?.to : undefined);
@@ -186,6 +188,17 @@ export default defineBackground(() => {
         if (tries === 8) await inject(id!);
         await sleep(120);
       }
+    },
+    /** From the site itself, as the browser already knows it. Small, and a picture of our own making: nothing of it runs. */
+    async icon() {
+      const from = (await tab() as { favIconUrl?: string }).favIconUrl;
+      if (!from || !/^(https?|data):/.test(from)) return;
+      const reply = await fetch(from, { credentials: 'omit', signal: AbortSignal.timeout(4000) });
+      const image = await createImageBitmap(await reply.blob(), { resizeWidth: 40, resizeHeight: 40, resizeQuality: 'high' });
+      const canvas = new OffscreenCanvas(40, 40);
+      canvas.getContext('2d')!.drawImage(image, 0, 0);
+      image.close();
+      return encode(new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer()));
     },
     async where() { const { title = '', url = '' } = await tab(); return { title, url }; },
     async navigate(url) { await browser.tabs.update((await tab()).id!, { url }); await sleep(150); },
@@ -261,8 +274,13 @@ async travel(by) {
     get: async (id: string) => (await browser.storage.local.get(buildKey(id)))[buildKey(id)] as StoredBuild | undefined,
     set: (id: string, build: StoredBuild | undefined) => build ? browser.storage.local.set({ [buildKey(id)]: build }) : browser.storage.local.remove(buildKey(id)),
   };
+  const assets = {
+    get: async (id: string) => (await browser.storage.local.get(assetKey(id)))[assetKey(id)] as Asset | undefined,
+    set: (id: string, asset: Asset | undefined) => asset ? browser.storage.local.set({ [assetKey(id)]: asset }) : browser.storage.local.remove(assetKey(id)),
+  };
   const programFor = async (origin: string, changes: Change[]) => bundle(origin, changes,
-    Object.fromEntries(await Promise.all(changes.filter(change => change.build).map(async change => [change.id, (await builds.get(change.id))?.js ?? '']))));
+    Object.fromEntries(await Promise.all(changes.filter(change => change.build).map(async change => [change.id, (await builds.get(change.id))?.js ?? '']))),
+    Object.fromEntries(await Promise.all(assetsOf(changes.filter(hasCode)).map(async id => [id, await assets.get(id)]))));
   const register = async (origin: string, changes: Change[]) => {
     const id = scriptId(origin), code = await programFor(origin, changes);
     const [old] = await scripts().getScripts({ ids: [id] });
@@ -309,7 +327,7 @@ async travel(by) {
   };
 
   const stored = {
-    builds,
+    builds, assets,
     get: async (origin: string) => ((await browser.storage.local.get(siteKey(origin)))[siteKey(origin)] ?? []) as Change[],
     async set(origin: string, changes: Change[]) {
       const old = await stored.get(origin);
@@ -325,12 +343,19 @@ async travel(by) {
 
   const sites = versioned(stored, kv);
   /** The files that mirror the changes are written again from what is now saved; the design brief stays. */
-  async function restore(origin: string, id: string) {
-    for (const name of await sites.restore(origin, id)) {
+  async function restore(origin: string, id: string, at?: number) {
+    const { names, page } = await sites.restore(origin, id);
+    for (const name of names) {
       const brief = await files.read(origin, `${modFolder(name)}/brief.md`);
       await files.remove(origin, modFolder(name));
       if (brief) await files.write(origin, [brief]);
     }
+    // To the page where it can be seen, in the tab where it was asked for.
+    const open = at === undefined ? undefined : await browser.tabs.get(at).catch(() => undefined), there = page && new URL(page, origin);
+    if (!there || !open?.id || there.origin !== origin || !web(open.url) || new URL(open.url!).origin !== origin) return;
+    const now = new URL(open.url!);
+    // An older version only knows where its changes apply: anywhere below that will do.
+    if (now.href !== there.href && !(page.startsWith('/') && now.pathname.startsWith(page))) await browser.tabs.update(open.id, { url: there.href });
   }
 
   async function access(): Promise<Access | undefined> {
@@ -344,10 +369,12 @@ async travel(by) {
   }
 
   const post = (port: Port, message: object) => { try { port.postMessage(message); } catch { ports.delete(port); } };
+  /** The guides that come with it, each by its heading and first words. */
+  const guides = (import.meta.env.BROWSER === 'safari' ? [] : bundled).filter(file => file.path.startsWith('/skills/')).map(file => ({ id: file.path.slice(8, -3), name: /^# (.+)$/m.exec(file.text ?? '')?.[1] ?? file.path }));
   const showSite = async (port: Port, origin: string) => {
     if (!origin) return;
     const learned = await session.memory.load(origin);
-    post(port, { site: { origin, changes: await sites.get(origin), tools: learned.tools, learned: learned.runs, versions: await sites.rows(origin), files: await files.stats(origin).catch(() => undefined) } });
+    post(port, { site: { origin, changes: await sites.get(origin), skills: guides, abilities: session.abilities(), tools: learned.tools, learned: learned.runs, versions: await sites.rows(origin), files: await files.stats(origin).catch(() => undefined) } });
   };
   const session = createSession({
     id: 'main', host, store: kv, sites, access, files,
@@ -408,20 +435,22 @@ async travel(by) {
     if (area === 'local' && changes[settingsChanged]) void getConnection().then(connection => session.account(connection));
   });
 
-  async function siteCommand(origin: string, command: SiteCommand) {
+  async function siteCommand(origin: string, command: SiteCommand, at?: number) {
     if (command.type === 'clear-files') { await files.remove(origin, '/site'); await files.remove(origin, '/libs'); }
     else if (command.type === 'forget-tool') await session.memory.forget(origin, command.id);
     else if (command.type === 'forget-learned') await session.memory.clear(origin, command.id ? Number(command.id) : undefined);
-    else if (command.type === 'restore') await restore(origin, command.id);
+    else if (command.type === 'restore') await restore(origin, command.id, at);
     else {
       const changes = await sites.get(origin);
       if (command.type === 'remove-change') await builds.set(command.id, undefined);
       await sites.set(origin, command.type === 'toggle-all' ? togglePaused(changes) : command.type === 'remove-change' ? changes.filter(item => item.id !== command.id)
-        : changes.map(item => item.id === command.id ? { ...item, on: !item.on } : item));
+        : changes.map(item => item.id === command.id ? { ...item, on: !item.on } : item), await madeOn(at));
     }
     for (const [port, info] of ports) if (info.origin === origin) void showSite(port, origin);
   }
 
+  /** The page of a change that the user made by hand. */
+  const madeOn = async (at?: number) => { const url = at === undefined ? undefined : (await browser.tabs.get(at).catch(() => undefined))?.url; return web(url) ? { page: redact(url!) === url ? url : url!.split(/[?#]/)[0] } : {}; };
   const activeTab = async () => (await browser.tabs.query({ active: true, lastFocusedWindow: true }))[0];
   const refreshPanels = async () => {
     const active = await activeTab().catch(() => undefined);
@@ -468,10 +497,10 @@ async travel(by) {
       if (message.type === 'attach') return session.command({ type: 'ui', patch: { attachments: [...session.view().attachments, ...message.items].slice(-12),
         ...(info.tab !== undefined && { panel: { ...session.view().panel, open: true } }) } });
       if (message.type === 'save-style') {
-        await sites.set(info.origin, [...await sites.get(info.origin), message.change]);
+        await sites.set(info.origin, [...await sites.get(info.origin), message.change], await madeOn(info.tab));
         return void showSite(port, info.origin);
       }
-      if (message.type === 'toggle-change' || message.type === 'toggle-all' || message.type === 'remove-change' || message.type === 'forget-tool' || message.type === 'clear-files' || message.type === 'restore' || message.type === 'forget-learned') return siteCommand(info.origin, message);
+      if (message.type === 'toggle-change' || message.type === 'toggle-all' || message.type === 'remove-change' || message.type === 'forget-tool' || message.type === 'clear-files' || message.type === 'restore' || message.type === 'forget-learned') return siteCommand(info.origin, message, info.tab ?? (await activeTab())?.id);
       if (message.type === 'send' && session.view().status !== 'running') {
         const from = info.tab ?? (await activeTab())?.id;
         if (from !== undefined) setCurrent(from);

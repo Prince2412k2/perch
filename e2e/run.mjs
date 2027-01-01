@@ -244,8 +244,8 @@ await test('a site can be restyled for good, even under a strict policy, without
     assert.equal(display, 'none'); assert.equal(color, 'rgb(1, 2, 3)'); assert.equal(bad, undefined);
     assert.ok(!/onclick|script|javascript/.test(html), html);
   }
-  await press(page, 'This site');
-  await ui(page, root => root.querySelector('.site input:not([role])').click());
+  await press(page, 'Menu');
+  await ui(page, root => root.querySelector('.now input').click());
   await until('change off', async () => (await look())[0] === 'block');
   await press(page, 'Back to chat');
 });
@@ -297,7 +297,7 @@ await test('several things can be selected at once, and the selection widened', 
   await fresh(); await page.goto('http://shop.test/'); await press(page, 'Select something on the page');
   await until('tool', () => ui(page, root => !!root.querySelector('.shell.tool')));
   await page.locator('h1').click(); await page.locator('a').first().click();
-  await until('two', () => ui(page, root => root.querySelector('.toolbar').textContent.includes('2 selected') && root.querySelectorAll('.ring').length === 2));
+  await until('two', () => ui(page, root => root.querySelector('.toolbar').textContent.includes('2 selected') && root.querySelectorAll('.ring:not(.hover)').length === 2));
   await press(page, 'Undo'); await until('one', () => ui(page, root => root.querySelector('.toolbar').textContent.includes('1 selected')));
   await page.locator('a').first().click(); await press(page, 'Done');
   await until('chips', () => ui(page, root => root.querySelectorAll('.chip').length === 2));
@@ -343,9 +343,9 @@ await test('an answer arrives as short messages, with the steps folded into one 
   play(act({ set: 'Search products', to: 'milk' }, { press: 'Enter' }), { tool: 'read', args: {} }, { text: 'Oat milk is the cheapest, at 3.20.\n\nShall I add it?' });
   await say(page, 'which milk is cheapest?'); await has(page, 'Shall I add it?', 20000); await idle(page);
   const seen = await ui(page, root => ({ said: [...root.querySelectorAll('.them.text')].map(item => item.textContent), 
-    steps: [...root.querySelectorAll('.steps')].map(item => [item.open, item.querySelector('summary').textContent, item.querySelectorAll('.step').length]), field: root.querySelector('form textarea').clientHeight }));
+    steps: [...root.querySelectorAll('.steps')].map(item => [item.open, item.querySelector('summary .what').textContent, item.querySelectorAll('.step').length]), field: root.querySelector('form textarea').clientHeight }));
   assert.deepEqual(seen.said, ['Oat milk is the cheapest, at 3.20.', 'Shall I add it?']);
-  assert.deepEqual(seen.steps, [[false, '2 steps · read page', 2]]);
+  assert.deepEqual(seen.steps, [[false, 'Took 2 steps', 2]]);
   assert.ok(seen.field < 60, `the empty message box is ${seen.field} px high after a page load`);
 });
 
@@ -378,10 +378,10 @@ await test('nothing lies over the buttons of the chat, and its empty top still m
   await calm(); assert.deepEqual(await covered(), []);
   await press(page, 'More options'); await page.waitForTimeout(500); assert.deepEqual(await covered(), []); await press(page, 'Fewer options');
   // With the mouse itself, not through code.
-  await page.mouse.click(...await middle('This site')); await has(page, 'Show my changes'); await page.mouse.click(...await middle('Back to chat'));
+  await page.mouse.click(...await middle('Menu')); await until('menu', () => ui(page, root => !!root.querySelector('.sheet [role=tablist]'))); await page.waitForTimeout(400); await page.mouse.click(...await middle('Back to chat'));
   await page.mouse.click(...await middle('Make it bigger')); await until('large', () => ui(page, root => root.querySelector('.shell.big.settled') && [...root.querySelectorAll('button')].some(item => item.title === 'Make it smaller')));
   assert.deepEqual(await covered(), []); await page.mouse.click(...await middle('Make it smaller')); await until('small', () => ui(page, root => !!root.querySelector('.shell.settled:not(.big)')));
-  const left = () => ui(page, root => root.querySelector('.shell').getBoundingClientRect().left), from = await left(), [x, y] = await middle('This site');
+  const left = () => ui(page, root => root.querySelector('.shell').getBoundingClientRect().left), from = await left(), [x, y] = await middle('Menu');
   await page.mouse.move(x + 32, y); await page.mouse.down(); await page.mouse.move(x - 40, y, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up();
   await until('moved', async () => await left() < from - 50); await calm(); assert.deepEqual(await covered(), []);
   await page.mouse.click(...await middle('Close chat')); await until('closed', () => ui(page, root => !root.querySelector('.shell.open')));
@@ -419,7 +419,7 @@ await test('the site is copied to local files and searched natively', async () =
     ({ last }) => { assert.match(last, /is a copy/); return { text: 'Studied.' }; });
   await say(page, 'study this site');
   await has(page, 'Studied.', 20000);
-  assert.ok(await ui(page, root => ![...root.querySelectorAll('button')].some(item => item.title === 'This site')), 'a menu without a change'); await press(page, 'More options'); await page.waitForTimeout(500); await press(page, 'Kept from this site'); await has(page, 'Copy of the site’s code'); await press(page, 'Back to chat');
+  await press(page, 'Menu'); await press(page, 'Skills'); await has(page, 'Copy of the site’s code'); await press(page, 'Back to chat');
 });
 
 const board = { path: '/mods/shop-board/main.js', content: `mod.patch(window, 'fetch', original => async (...args) => { const reply = await original(...args); const list = await reply.json(); return new Response(JSON.stringify(list.filter(item => item.price > 2))); });
@@ -478,8 +478,7 @@ await test('one button shows the original site and brings all changes back', asy
   if (shots) await page.screenshot({ path: `${shots}/original.png` });
   await page.reload(); await page.waitForSelector('.item');
   assert.equal(await page.locator('.item').count(), 3); assert.equal(await look(), 'block,false,false');
-  await press(page, 'This site'); await until('off', () => ui(page, root => root.querySelector('.site [role=switch]').checked === false));
-  await ui(page, root => root.querySelector('.site input[role=switch]').click());
+  await press(page, 'Menu'); await has(page, 'Changes are hidden'); await press(page, 'Show my changes');
   await until('changed again', async () => await look() === 'grid,true,true');
   if (shots) await page.screenshot({ path: `${shots}/switch.png` });
   await press(page, 'Back to chat'); await page.reload(); await page.waitForSelector('#count');
@@ -532,8 +531,8 @@ export default async (mod: any) => { await mod.ready; mod.place('append', 'body'
   play({ tool: 'edit_file', args: { path: '/mods/panel/main.tsx', old: 'await mod.ready;', new: "await mod.ready; setTimeout(() => { throw new Error('broke later'); }, 50);" } }, { tool: 'customize', args: { action: 'apply', name: 'Panel' } },
     ({ last }) => { assert.match(last, /reported errors:\nbroke later/); return { text: 'Noticed.' }; });
   await say(page, 'break it'); await has(page, 'setTimeout(() => {'); await until('approval', () => ui(page, root => !!root.querySelector('aside'))); await press(page, 'Allow'); await has(page, 'Noticed.', 20000);
-  await press(page, 'This site'); await has(page, 'Runs code with tiny-core, tiny-ui');
-  await ui(page, root => [...root.querySelectorAll('.site .item')].find(item => item.textContent.startsWith('Panel')).querySelector('button').click());
+  await press(page, 'Menu'); await has(page, 'Runs code with tiny-core, tiny-ui');
+  await ui(page, root => [...root.querySelectorAll('.now .item')].find(item => item.textContent.startsWith('Panel')).querySelector('button').click());
   await until('deleted', () => page.evaluate(() => !document.querySelector('.panel'))); await press(page, 'Back to chat');
 });
 
@@ -542,8 +541,8 @@ await test('switching a change off removes its code from the open page, and code
   play({ tool: 'customize', args: { action: 'save', name: 'Shop board', js: "await mod.ready; mod.place('prepend', '.top', mod.el('i', { id: 'plain' }, 'x')); mod.patch(window, 'draw', () => 'mine');" } }, { text: 'Simpler.' });
   await say(page, 'simplify it'); await has(page, 'Change your code on shop.test: Shop board?'); await has(page, "+ await mod.ready; mod.place('prepend', '.top', mod.el('i'"); await press(page, 'Allow'); await has(page, 'Simpler.');
   await page.waitForSelector('#plain');
-  await press(page, 'This site'); await ui(page, root => [...root.querySelectorAll('.site label')].find(item => item.textContent.startsWith('Shop board')).querySelector('input').click());
-  await until('gone', () => page.evaluate(() => !document.querySelector('#plain') && window.draw !== 'mine' && Object.keys(anybot).length === 0));
+  await press(page, 'Menu'); await ui(page, root => [...root.querySelectorAll('.now label')].find(item => item.textContent.startsWith('Shop board')).querySelector('input').click());
+  await until('gone', () => page.evaluate(() => !document.querySelector('#plain') && window.draw !== 'mine' && Object.keys(anybot).length === 0)); await press(page, 'Back to chat');
   await page.reload(); await page.waitForSelector('.item'); assert.equal(await page.locator('#plain').count(), 0);
   play({ tool: 'run_code', args: { code: 'window.ran = 1; return 1', purpose: 'Tries something' } }, ({ last }) => { assert.match(last, /declined/); return { text: 'Not done.' }; });
   await say(page, 'try'); await has(page, 'Run code on shop.test?'); await press(page, 'Not now'); await has(page, 'Not done.');
@@ -599,7 +598,7 @@ export default (mod: any) => mount(mod, <App mod={mod}/>, { theme: { base: '#102
   if (shots) { const { writeFileSync } = await import('node:fs'); [...asked.matchAll(/data:image\/jpeg;base64,([\w+/=]+)/g)].forEach((found, n) => writeFileSync(`${shots}/review-${n}.jpg`, Buffer.from(found[1], 'base64'))); console.log(used.join('\n=====\n')); await page.screenshot({ path: `${shots}/ledger.png` }); }
   assert.equal(await page.evaluate(() => localStorage.getItem('anybot:Ledger:window:pairs')), null, 'the test drive leaves no traces');
   await page.reload(); await until('ledger', () => page.evaluate(() => document.querySelector('[data-anybot-ui]')?.shadowRoot.querySelectorAll('.k-row').length > 1));
-  await press(page, 'This site'); await ui(page, root => [...root.querySelectorAll('.site .item')].find(item => item.textContent.startsWith('Ledger')).querySelector('button').click());
+  await press(page, 'Menu'); await ui(page, root => [...root.querySelectorAll('.now .item')].find(item => item.textContent.startsWith('Ledger')).querySelector('button').click());
   await until('gone', () => page.evaluate(() => !document.querySelector('[data-anybot-ui]'))); await press(page, 'Back to chat');
 });
 

@@ -6,7 +6,6 @@ import { addedLines } from './page';
 import { riskyClick, riskyPress } from './risk';
 import { checkScript, runScript } from './script';
 import { covers } from './site';
-import { outcomeTitle } from './session';
 
 const user = (text: string) => ({ role: 'user', content: [{ type: 'text', text }], timestamp: 1 }) as AgentMessage;
 const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -87,9 +86,4 @@ test('site changes apply under their path', () => {
   expect(covers(change, '/feed/top')).toBe(true);
   expect(covers(change, '/')).toBe(false);
   expect(covers({ ...change, path: '/' }, '/any')).toBe(true);
-});
-
-test('finished steps are labelled by what they touched and why they stopped', () => {
-  expect(outcomeTitle('1. clicked button "Go"\n2. FAILED: No field is named "Find".\n(1 later steps were not run)\n\npage: x'))
-    .toBe('clicked button "Go", could not continue: No field is named "Find".');
 });

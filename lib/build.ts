@@ -104,7 +104,7 @@ export function builder(wasm: () => Promise<WebAssembly.Module>, get: (url: stri
         if (args.path === '@anybot/kit') return { path: '/kit/index.tsx', namespace: 'mod' };
         if (args.kind === 'entry-point') return { path: args.path, namespace: 'mod' };
         // Nothing to load: the page already has these, or they are plain data.
-        if (/^(data|blob):|^#/.test(args.path)) return { path: args.path, external: true };
+        if (/^(data|blob):|^#/.test(args.path) || args.kind === 'url-token' && /^\/files\//.test(args.path)) return { path: args.path, external: true };
         if (args.namespace === 'mod' && /^\.{0,2}\//.test(args.path)) return { path: await local(args.path.startsWith('/') ? tidy(args.path) : locals(args.importer, args.path)), namespace: 'mod' };
         if (args.namespace === 'lib' && /^(\.{0,2}\/|https?:)/.test(args.path)) {
           const url = new URL(args.path, args.importer);

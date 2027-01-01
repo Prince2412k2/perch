@@ -1,6 +1,7 @@
 // The page engine. Runs next to the page (extension content script, or the embed bundle)
 // and turns the live DOM into short text the model can read and act on.
 
+import type { LessonStep, Mark } from './ui/Lesson';
 import { createAudit } from './audit';
 import { markdownOf } from '../kit/reader';
 
@@ -114,7 +115,10 @@ export function pick(el: HTMLElement): Picked {
 }
 
 /** `framed`: for a frame of another site, whose references must never look like those of the page around it. */
-export function createPage(own: () => Element | undefined, framed = false) {
+/** What the agent wants drawn, with the things named as in its other actions. */
+export type Drawing = { say: string; marks: { kind: string; at: string; from?: string; text?: string; color?: string; points?: string }[] }[];
+
+export function createPage(own: () => Element | undefined, framed = false, board?: (steps: LessonStep[]) => void) {
   const letter = (from = 0, count = 26) => String.fromCharCode(97 + from + Math.floor(Math.random() * count));
   // A prefix per document: a reference from the previous page can never hit this one.
   const prefix = (framed ? letter(20, 6) : letter(0, 20)) + letter();
@@ -814,8 +818,58 @@ export function createPage(own: () => Element | undefined, framed = false) {
     return { url: location.href, html: `<!doctype html>\n${copy.outerHTML}`, css, assets: [...assets] };
   }
 
+  /** What is meant by a name, for pointing at: a control, a selector, or the smallest thing that holds these words. */
+  function thing(name: string): HTMLElement | undefined {
+    if (isRef(name)) return locate(name, false).el;
+    const control = locate(name, false);
+    if (control.el) return control.el;
+    try { const all = [...document.querySelectorAll<HTMLElement>(name)].filter(visible); if (all.length) return all.find(inView) ?? all[0]; } catch { /* Not a selector. */ }
+    const wanted = squash(name).toLowerCase();
+    if (wanted.length < 2) return;
+    let best: HTMLElement | undefined, least = Infinity;
+    for (const el of walk(document)) {
+      if (/^(script|style|noscript|head|title)$/.test(el.localName)) continue;
+      const words = squash(el.textContent ?? '').toLowerCase();
+      if (words.length < least && words.includes(wanted) && visible(el)) { best = el; least = words.length; }
+    }
+    return best;
+  }
+  /** Puts a drawing over the page. It is looked up again for each step, since a later one may only appear on the way there. */
+  function draw({ steps }: { steps: Drawing }): { missing: string[] } {
+    const missing: string[] = [];
+    /** `words`: only as wide as what is written in it, for lines under and over text. */
+    const spotOf = (name: string, words = false): { spot(): { x: number; y: number; w: number; h: number } | undefined; el(): HTMLElement | undefined } => {
+      const point = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(name);
+      // A place in the window belongs to that place of the page from then on.
+      if (point) { const x = Number(point[1]) + scrollX, y = Number(point[2]) + scrollY; return { spot: () => ({ x: x - scrollX - 14, y: y - scrollY - 14, w: 28, h: 28 }), el: () => undefined }; }
+      let found = thing(name), looked = Date.now();
+      const el = () => { if (!found?.isConnected && Date.now() - looked > 400) { looked = Date.now(); found = thing(name); } return found?.isConnected ? found : undefined; };
+      return { el, spot() {
+        const there = el();
+        let box = there?.getBoundingClientRect();
+        if (words && there?.textContent?.trim()) { const range = there.ownerDocument.createRange(); range.selectNodeContents(there); const inner = range.getBoundingClientRect(); if (inner.width > 2 && inner.width <= box!.width + 1) box = inner; }
+        if (!box || !box.width && !box.height) return;
+        let { x, y } = box;
+        for (let frame = found!.ownerDocument.defaultView?.frameElement; frame; frame = frame.ownerDocument.defaultView?.frameElement) { const outer = frame.getBoundingClientRect(); x += outer.x + frame.clientLeft; y += outer.y + frame.clientTop; }
+        return { x, y, w: box.width, h: box.height };
+      } };
+    };
+    const made: LessonStep[] = steps.map((step, i) => {
+      const marks = step.marks.map(mark => ({ mark, at: spotOf(mark.at, /^(underline|highlight)$/.test(mark.kind)), from: mark.from ? spotOf(mark.from) : undefined }));
+      for (const { mark, at, from } of marks) for (const [name, place] of [[mark.at, at], [mark.from, from]] as const) if (name && !place!.spot()) missing.push(`${i + 1}: ${name}`);
+      return { say: step.say, show() {
+        const el = marks[0]?.at.el(), box = el?.getBoundingClientRect();
+        if (el && box && (box.top < 90 || box.bottom > innerHeight - 90)) el.scrollIntoView({ block: box.height > innerHeight * 0.7 ? 'start' : 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      }, marks: marks.map(({ mark, at, from }) => ({ kind: mark.kind as Mark['kind'], at: at.spot, ...(from && { from: from.spot }), text: mark.text, color: mark.color,
+        points: mark.points?.match(/-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?/g)?.slice(0, 80).map(pair => pair.split(',').map(Number) as [number, number]) })) };
+    });
+    // A first step that points at nothing would only confuse. Later things may still come.
+    if (!missing.some(item => item.startsWith('1: '))) board?.(made);
+    return { missing };
+  }
+
   const { audit, shows } = createAudit({ own, shadow, topAt, controls, nameOf, visible, inView, seesText });
-  const commands = { audit, shows, veil, frame, pictured, chooser, attach, save, travel, labels, glance, call, listen, locateFrame, aim, pointer, read, query, changes, target, click, set, valueOf, focus, press, settle, wait, scroll, inspect, matches, layout, sources };
+  const commands = { audit, shows, veil, frame, pictured, chooser, attach, save, travel, labels, glance, call, listen, locateFrame, aim, pointer, read, query, changes, target, click, set, valueOf, focus, press, settle, wait, scroll, inspect, matches, layout, sources, draw };
   return {
     commands,
     run: async (name: string, arg: any) => {

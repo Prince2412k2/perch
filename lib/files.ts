@@ -1,4 +1,5 @@
 // The agent's local file system, one per site: a copy of the site under /site and its own code under /mods.
+// What the user gave it is under /files, and is the same on every site.
 // Files live in IndexedDB; a Rust shell searches them in memory.
 import type { Files as Native } from '../runtime/pkg/anybot_shell';
 
@@ -43,7 +44,9 @@ async function transact<T>(mode: IDBTransactionMode, work: (store: IDBObjectStor
     tx.onabort = tx.onerror = () => reject(tx.error?.name === 'QuotaExceededError' ? new Error('The browser has no room left for files.') : tx.error);
   });
 }
-const key = (origin: string, path: string) => `${origin}\n${path}`;
+/** Whose files these are: what the user gave belongs to no site. */
+const home = (origin: string, path: string) => /^\/files(\/|$)/.test(path) ? 'the user' : origin;
+const key = (origin: string, path: string) => `${home(origin, path)}\n${path}`;
 /** Beside the files: no path starts like this. */
 const aboutKey = (origin: string) => `${origin}\n#site`;
 const sizes = (list: Entry[]): FileStats => ({ count: list.length, bytes: list.reduce((sum, item) => sum + (item.bytes?.length ?? item.text?.length ?? 0), 0) });
@@ -59,24 +62,26 @@ export function workspace(native: () => Promise<{ Files: new () => Native }>, fi
     if (loaded?.origin !== origin) {
       const old = loaded;
       void old?.files.then(files => files.free(), () => {});
-      const files = (async () => { const made = new (await native()).Files(); for (const entry of [...await all(origin, '/'), ...fixed]) put(made, entry); return made; })();
+      const files = (async () => { const made = new (await native()).Files(); for (const entry of [...await all(origin, '/'), ...await all(origin, '/files'), ...fixed]) put(made, entry); return made; })();
       loaded = { origin, files };
       files.catch(() => { if (loaded?.files === files) loaded = undefined; });
     }
     return loaded!.files;
   }
+  /** Whether what is in memory now includes this place. */
+  const holds = (origin: string, path: string) => home(origin, path) !== origin || loaded?.origin === origin;
   return {
     // The native side reports a problem by throwing a string.
     shell: async (origin, command) => { const files = await load(origin); try { return files.run(command); } catch (error) { throw new Error(String((error as Error)?.message ?? error)); } },
     read: async (origin, path) => fixed.find(entry => entry.path === tidy(path)) ?? transact<Entry | undefined>('readonly', store => store.get(key(origin, tidy(path)))),
     async write(origin, entries) {
       await transact('readwrite', store => { for (const entry of entries) store.put(entry, key(origin, entry.path)); });
-      if (loaded?.origin === origin) { const files = await loaded.files; for (const entry of entries) put(files, entry); }
+      if (loaded && entries.some(entry => holds(origin, entry.path))) { const files = await loaded.files; for (const entry of entries) put(files, entry); }
     },
     async remove(origin, path) {
       const target = tidy(path);
       await transact('readwrite', store => { store.delete(key(origin, target)); store.delete(under(origin, target)); if (target === '/site') store.delete(aboutKey(origin)); });
-      if (loaded?.origin === origin) (await loaded.files).remove(target);
+      if (loaded && holds(origin, target)) (await loaded.files).remove(target);
     },
     async replace(origin, folder, entries, about) {
       const target = tidy(folder);

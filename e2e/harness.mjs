@@ -59,6 +59,10 @@ function site(req, res) {
   if (url.pathname === '/find') return void setTimeout(() => { res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(['Acme one', 'Zed two', 'Acme three', 'Zed four', 'Zed five'].filter(item => item.includes(url.searchParams.get('q'))))); }, 1500);
   if (url.pathname === '/delete') { deleted.push(url.searchParams.get('ids')); return res.end('ok'); }
+  // A long page with something to learn at both ends.
+  if (url.pathname === '/learn') return page(html('Budget', `<style>body{font:16px/1.6 system-ui;margin:0;color:#223}header{display:flex;gap:24px;padding:16px 40px;border-bottom:1px solid #dde}main{max-width:860px;margin:30px 40px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #e4e6ee}button{font:inherit;padding:8px 16px;border:0;border-radius:8px;background:#2f5bd8;color:#fff}.long{height:900px;color:#889}</style>
+    <header><b>Budget</b><a href="/mail">Accounts</a><a href="/mail">Reports</a></header><main><h1>January</h1><p>Plan what you spend before the month begins. <button id=add onclick="this.textContent='Added'">New category</button></p>
+    <table><tr><th>Category</th><th>Planned</th><th>Spent</th><th>Left</th></tr><tr><td>Groceries</td><td>400</td><td>120</td><td>280</td></tr><tr><td>Rent</td><td>900</td><td>900</td><td>0</td></tr></table><p class=long>Notes</p><h2>Close the month</h2><p>Move what is left to savings. <button>Close January</button></p></main>`));
   if (url.pathname === '/strict') return page(html('Strict', '<h1>Strict</h1><div id="feed"><p class="ad">Buy now</p><p>Story</p></div><ul><li class="story"><a>One</a></li><li class="story"><a>Two</a></li><li class="story"><a>Three</a></li></ul>', '<link rel="stylesheet" href="/s.css">'),
     { 'content-security-policy': "default-src 'none'; style-src 'self'; img-src 'self'" });
   if (url.pathname === '/s.css') { res.writeHead(200, { 'content-type': 'text/css' }); return res.end('.ad{color:red}'); }
@@ -109,7 +113,7 @@ async function library(req, res) {
 async function answer(req, res) {
   if (req.headers.host?.startsWith('esm.sh')) return library(req, res);
   const url = new URL(req.url, 'https://x');
-  if (url.pathname.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'test/model', name: 'Test', context_length: 200000, supported_parameters: ['tools'], architecture: { input_modalities: ['text', 'image'] } }, { id: 'test/other', name: 'Tester: Other One', context_length: 200000, supported_parameters: ['tools'] }] }));
+  if (url.pathname.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'test/model', name: 'Test', context_length: 200000, supported_parameters: ['tools'], architecture: { input_modalities: ['text', 'image'] } }, { id: 'test/other', name: 'Tester: Other One', context_length: 200000, supported_parameters: ['tools'] }, ...['Sol', 'Astra', 'Terra', 'Luna', 'Nova', 'Vega', 'Lyra'].map(name => ({ id: `test/${name.toLowerCase()}`, name: `GPT-6.2 ${name}`, context_length: 200000, supported_parameters: ['tools'] }))] }));
   let body = '';
   for await (const chunk of req) body += chunk;
   const request = JSON.parse(body);
@@ -122,7 +126,11 @@ async function answer(req, res) {
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   const send = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'test/model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
   // `also`: more calls in the same turn.
+  // `think`: what it thinks first; `say`: what it says along with its calls; `ms`: how long it takes.
+  if (reply.think) send({ role: 'assistant', reasoning: reply.think });
+  if (reply.ms) await new Promise(done => setTimeout(done, reply.ms));
   if (reply.tool) {
+    if (reply.say) send({ role: 'assistant', content: reply.say });
     send({ role: 'assistant', tool_calls: [reply, ...reply.also ?? []].map((call, index) => ({ index, id: `call_${++serial}`, type: 'function', function: { name: call.tool, arguments: JSON.stringify(call.args ?? {}) } })) });
     send({}, 'tool_calls');
   } else { send({ role: 'assistant', content: reply.text }); send({}, 'stop'); }

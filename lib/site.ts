@@ -5,6 +5,8 @@ export type SiteFunction = { name: string; description: string; params: Record<s
 export type Change = { id: string; name: string; css: string; inserts: Insert[]; path: string; on: boolean; at: number; js?: string; functions?: SiteFunction[];
   /** Compiled code is large, so it is stored apart, under `buildKey`. */
   build?: { libraries: { name: string; version: string }[]; bytes: number };
+  /** Files of the user that it shows, as in url("/files/leaf.jpg"): path → where its bytes are kept (`assetKey`). */
+  assets?: Record<string, string>;
   /** Set on all changes of a site while the user looks at the original. */
   paused?: boolean };
 export const live = (change: Change) => change.on && !change.paused;
@@ -15,6 +17,20 @@ export const slug = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+
 
 export type StoredBuild = { js: string; sources: { path: string; text: string }[] };
 export const buildKey = (id: string) => `build:${id}`;
+/** The bytes of a file that a change shows, in base64. Kept apart from the change, once however many versions show it. */
+export type Asset = { type: string; data: string };
+export const assetKey = (id: string) => `asset:${id}`;
+const fileName = /(?<![\p{L}\p{N}._:\/~-])\/files\/[\p{L}\p{N}._-]+/gu;
+/** The files named in css, html or code. An address of the site that merely has such a folder in it is not one. */
+export const filesNamed = (text: string) => [...new Set(text.match(fileName) ?? [])];
+/** Puts the files themselves where they are named, so that they show without any server. */
+export const withFiles = (text: string, assets: Record<string, string> | undefined, kept: Record<string, Asset | undefined>) => !assets ? text
+  : text.replace(fileName, path => { const found = Object.hasOwn(assets, path) ? kept[assets[path]!] : undefined; return found ? `data:${found.type};base64,${found.data}` : path; });
+/** The changes as a page can use them. A missing file leaves its name. */
+export const filled = (changes: Change[], kept: Record<string, Asset | undefined>) => changes.map(change => !change.assets ? change
+  : { ...change, css: withFiles(change.css, change.assets, kept), inserts: change.inserts.map(insert => ({ ...insert, html: withFiles(insert.html, change.assets, kept) })) });
+export const assetsOf = (changes: Change[]) => [...new Set(changes.flatMap(change => Object.values(change.assets ?? {})))];
+
 export const siteKey = (origin: string) => `site:${origin}`;
 
 /** `path` is a prefix; "*" at the end is optional. */
@@ -30,7 +46,7 @@ export function sanitize(html: string) {
   for (const el of Array.from(body.querySelectorAll('*'))) {
     if (!allowedTags.has(el.localName)) { el.remove(); continue; }
     for (const { name, value } of Array.from(el.attributes)) {
-      const link = /^(href|src)$/i.test(name) && !/^(https?:|\/(?!\/)|#|data:image\/(png|jpeg|gif|webp);)/i.test(value.trim());
+      const link = /^(href|src)$/i.test(name) && !/^(https?:|\/(?!\/)|#|data:image\/(png|jpe?g|gif|webp|avif|bmp);)/i.test(value.trim());
       if (!allowedAttribute.test(name) || link) el.removeAttribute(name);
     }
     if (el.localName === 'button') el.setAttribute('type', 'button');
@@ -43,13 +59,15 @@ export function applyChanges() {
   const style = document.createElement('style');
   style.dataset.anybot = 'style';
   let placed: { change: string; insert: Insert; nodes: Element[]; hidden?: HTMLElement }[] = [];
-  let queued = false;
+  let queued = false, shown = '';
 
   function place() {
     queued = false;
     const now = active.filter(change => covers(change, location.pathname));
-    const css = now.map(change => change.css).filter(Boolean).join('\n');
-    if (style.textContent !== css) style.textContent = css;
+    const sheets = now.map(change => change.css).filter(Boolean), css = sheets.length > 0;
+    // Compared by what identifies it: with pictures in it the text is long, and this runs whenever the page changes.
+    const mark = now.map(change => `${change.id} ${change.at} ${change.css.length} ${change.at ? '' : change.css}`).join('\n');
+    if (shown !== mark || css !== !!style.firstChild) { shown = mark; style.textContent = sheets.join('\n'); }
     // Last in the document so it wins ties with the site's own rules.
     if (css && style.parentNode !== document.documentElement) document.documentElement.append(style);
     if (!css) style.remove();
