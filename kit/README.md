@@ -14,12 +14,13 @@ function App({ mod }) {
   const [open, setOpen] = useState('');
   return <List label="Messages" items={items} id={item => item.id} selected={open} row={item => ({ title: item.title })} onOpen={item => { setOpen(item.id); operate(item.el); }}/>;
 }
-export default mod => mount(mod, <App mod={mod}/>, { theme, css, over: '.main-column' });
+export default mod => mount(mod, <App mod={mod}/>, { theme, css, section: '.main-column' });
 ```
 
 ## mount(mod, ui, options)
 - `theme`: `{ base, ink?, accent, font?, display?, mono?, radius?, density?, size?, edges? }` or `{ light, dark }`, which follows the system. Colors are hex. Every other color is derived and kept legible. Most work needs only base and accent: the other defaults are one sans family, 14 px, rows of 38 px and corners of 8. `fonts` has stacks people already have: system, grotesk, geometric, humanist, industrial, rounded, oldstyle, transitional, didone, slab, mono.
-- `over: 'page'` or `over: '<selector>'`: covers that area and follows it. The original stays alive underneath, so you can read it and press its buttons. It hides itself when the area is gone. This is the way to replace a view.
+- `section: '<selector>'`: takes the place of that one part, in the page's own flow: same spot, same width and size rules, and nothing around it changes. The original stays in the page, hidden, so you can read it and press its buttons. It comes and goes with the part as the site changes pages. This is the way to replace or reshape something. A strip or card grows with your content; what scrolled by itself keeps its size and scrolls yours (`grow: true | false` decides it by hand).
+- `over: 'page'`: covers the whole window. Only for a page that is replaced as a whole.
 - `into: '<selector>'` with `position`: into the page's flow instead.
 - neither: nothing visible by itself; use Window or Dialog.
 - `css`: your own rules, from `./app.css?inline`. A plain `import './app.css'` styles the site's page, not your components.

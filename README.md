@@ -4,7 +4,7 @@ An AI agent that works on websites from inside the browser. There is no backend,
 
 There are two products on one core:
 
-- **Extension:** one always-present chat on every website. One conversation follows you across sites and tabs.
+- **Extension:** one always-present chat on every website, and each site has its own conversation.
 - **Embed:** one script tag a site owner adds so visitors can use that site through the agent.
 
 Nothing in the code knows about particular websites.
@@ -17,6 +17,10 @@ Nothing in the code knows about particular websites.
 - **Works in scripts first.** For anything with more than one step the agent writes one `run_script`, JavaScript in a QuickJS sandbox with only a `browser`, `shell`, `files` and `page` object: no network, no extension access, no page globals. Risky steps still stop for approval inside a script.
 - **Learns tools.** The same steps for the third time on a site, also inside scripts, become a tool with parameters, stored for that site. A new tool counts as untested until it has worked once, and one that fails twice is no longer trusted.
 - **Reshapes sites.** Ask for a change, or select an element to comment on it or style it. Changes are stored per site and applied on every visit: CSS and HTML, and in the extension also code that runs in the page (new layouts, features, changed behaviour).
+- **Rebuilds one part, leaves the rest.** A section is hidden and a new one stands in its exact place in the page's own flow: a strip of days becomes a planning calendar, a sidebar becomes a modal, a layout is several sections. Code keeps the page's scrolling as it was (`lib/ground.ts`): a change that takes, adds or locks scrolling outside its section is refused or taken back, unless you asked for that. The original is one click away in the history.
+- **Follows the site's look.** Before it builds, it measures colors, type, spacing and only the parts the task needs, and keeps them per site as small editable files with a reference to where they came from (`/design`, `lib/look.ts`). New things use them; after you change the look, new things follow the new one.
+- **Builds on the site's own requests.** It remembers the shape of the requests a site makes (addresses and field names, never values, cookies or tokens; `lib/shapes.ts`) and chains them into a named pipeline that feeds new UI. For now pipelines only read, and only from the same site.
+- **Keeps a chat per site.** A chat belongs to the site it starts on. Follow a link or a redirect to another site and the same chat comes along; start a new chat there and it belongs to that site. Type an address or open a new tab and you see that site's own chat.
 - **Shows how it is doing.** The chat is a plain card in one flat pastel, and each means one thing (`lib/ui/tint.ts`): butter for resting, sky for working, mint for done, lilac for pointing at the page, pink when it needs you, coral when something went wrong. Light or dark with the system. Drag or throw it anywhere; it stays there on every site.
 - **Takes messages while it works.** Send whatever comes to mind, nothing has to be stopped first. The agent's model is asked what each message means for the work (`lib/steer.ts`), also in the middle of a long script: more for the same job, a correction, a question, another job for later or one instead. Actions wait until that is clear, and work ends only between two steps. After a change of course nothing of the old plan runs, and an approval that was waiting for it counts for nothing. Jobs in line show above the message box and can be taken out.
 - **Moves as one body.** The ball, the chat, the toolbar and the large view are one shape on springs (`lib/ui/motion.ts`), and the text grows with the room there is.
@@ -72,7 +76,7 @@ Logs leave out URLs, page text, prompts, tool arguments and credentials.
 npm run check      # types
 npm test           # Rust and unit tests
 npm run test:e2e   # the built extension and embed in installed Chrome, with a scripted model
-STANDIN=/path/to/chromium node e2e/cards.mjs   # also steer, lesson, look, safety, rest, run: without an installable Chrome, the extension's browser functions are played by e2e/standin.mjs
+STANDIN=/path/to/chromium node e2e/cards.mjs   # also sections, chats, menu, steer, lesson, look, safety, rest, run: without an installable Chrome, the extension's browser functions are played by e2e/standin.mjs
 npm run build:all  # Chrome, Firefox, Edge, Safari, embed
 ```
 
@@ -84,6 +88,7 @@ npm run build:all  # Chrome, Firefox, Edge, Safari, embed
 - Code in pages needs the browser's "Allow User Scripts" switch, once; the agent opens the page for it. Safari and the embed have CSS and HTML changes only.
 - Compiled code starts once the page is parsed. Libraries that load workers, WebAssembly or other files while running can be blocked by strict sites.
 - Code runs with the same rights as the site's own scripts: it obeys the site's content security policy for requests, and the site can see it.
+- Pipelines cannot send, buy or delete. A request whose address looks like one of those is refused, which can also stop a harmless one.
 
 ## Layout
 
@@ -98,6 +103,8 @@ npm run build:all  # Chrome, Firefox, Edge, Safari, embed
 | `lib/tools.ts`, `lib/script.ts` | Tools for the model, script sandbox |
 | `lib/learn.ts`, `lib/site.ts` | Learned tools, CSS and HTML changes |
 | `lib/mods.ts` | Code and functions that run in pages |
+| `lib/ground.ts`, `lib/look.ts`, `lib/shapes.ts` | Scrolling of the page, the site's look, the shape of its requests |
+| `lib/chats.ts` | Which chat belongs to which site |
 | `kit/` | Components and themes the agent builds with |
 | `skills/` | Guides it reads for design, building, graphs and review; add a `.md` file to teach it more |
 | `lib/review.ts`, `lib/audit.ts` | The test drive, the measurements and the reviewer |

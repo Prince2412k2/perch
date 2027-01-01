@@ -1,12 +1,18 @@
 // Lasting changes the user makes to a site, re-applied on every visit. This file does the CSS and sanitized HTML; mods.ts runs the code.
+import type { Ground } from './ground';
 export type Insert = { selector: string; position: 'before' | 'after' | 'prepend' | 'append' | 'replace'; html: string };
 /** A function the page gets as `anybot.<name>(args)` and the agent as a tool. */
-export type SiteFunction = { name: string; description: string; params: Record<string, string>; code: string; writes?: boolean };
+export type SiteFunction = { name: string; description: string; params: Record<string, string>; code: string; writes?: boolean;
+  /** Named steps over the site's own requests, each working on what the last one gave. It only reads. */ pipeline?: boolean };
 export type Change = { id: string; name: string; css: string; inserts: Insert[]; path: string; on: boolean; at: number; js?: string; functions?: SiteFunction[];
   /** Compiled code is large, so it is stored apart, under `buildKey`. */
   build?: { libraries: { name: string; version: string }[]; bytes: number };
   /** Files of the user that it shows, as in url("/files/leaf.jpg"): path → where its bytes are kept (`assetKey`). */
   assets?: Record<string, string>;
+  /** Why the page itself may scroll differently with it, in the user's words. Without this no change may touch that. */
+  scrolls?: string;
+  /** How the page scrolled before it was there. */
+  ground?: Ground;
   /** Set on all changes of a site while the user looks at the original. */
   paused?: boolean };
 export const live = (change: Change) => change.on && !change.paused;

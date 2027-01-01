@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild-wasm';
+import { sample } from './samples.mjs';
 const require = createRequire(import.meta.url);
 
 const html = (title, body, head = '') => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body>${body}</body></html>`;
@@ -19,6 +20,7 @@ resetMails();
 function site(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const page = (body, headers = {}) => { res.writeHead(200, { 'content-type': 'text/html', ...headers }); res.end(body); };
+  if (sample(url, req, res)) return;
   if (url.pathname === '/perch.js') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' }); return res.end(readFileSync('.output/embed/perch.js')); }
   if (url.host.startsWith('owner.test')) return page(html(`Owner ${url.pathname}`, `<h1>Owner ${url.pathname}</h1><a href="/pricing">See pricing</a>${url.pathname === '/pricing' ? '<p>Pro costs 12 per month</p>' : ''}
     <script src="/perch.js" data-name="Helper" data-endpoint="/v1" data-instructions="Sells widgets."></script>`));
@@ -236,7 +238,7 @@ export const press = async (page, label) => {
   // These two lie behind the plus.
   if (/^(Select something|Draw) on the page$/.test(label) && await ui(page, root => !root.querySelector('.line.more'))) { await press(page, 'More options'); await new Promise(done => setTimeout(done, 500)); }
   return until(`button ${label}`, () => ui(page, (root, name) => {
-  const button = [...root.querySelectorAll('button')].find(item => (item.getAttribute('aria-label') ?? item.textContent).trim() === name);
+  const button = [...root.querySelectorAll('button')].find(item => !item.closest('[inert]') && (item.getAttribute('aria-label') ?? item.textContent).trim() === name);
   if (!button) return false;
   button.scrollIntoView({ block: 'nearest' });
   const box = button.getBoundingClientRect(), top = root.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);

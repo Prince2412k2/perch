@@ -3,6 +3,8 @@
 
 import type { LessonStep, Mark } from './ui/Lesson';
 import { createAudit } from './audit';
+import { createGround } from './ground';
+import { createLook } from './look';
 import { markdownOf } from '../kit/reader';
 
 export type Step = {
@@ -869,7 +871,9 @@ export function createPage(own: () => Element | undefined, framed = false, board
   }
 
   const { audit, shows } = createAudit({ own, shadow, topAt, controls, nameOf, visible, inView, seesText });
-  const commands = { audit, shows, veil, frame, pictured, chooser, attach, save, travel, labels, glance, call, listen, locateFrame, aim, pointer, read, query, changes, target, click, set, valueOf, focus, press, settle, wait, scroll, inspect, matches, layout, sources, draw };
+  const { ground, locks, reach } = createGround({ own });
+  const { look } = createLook({ own });
+  const commands = { audit, shows, look, ground, locks, reach, veil, frame, pictured, chooser, attach, save, travel, labels, glance, call, listen, locateFrame, aim, pointer, read, query, changes, target, click, set, valueOf, focus, press, settle, wait, scroll, inspect, matches, layout, sources, draw };
   return {
     commands,
     run: async (name: string, arg: any) => {

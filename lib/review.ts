@@ -1,6 +1,7 @@
 // The autopilot: uses a changed page like a person, looks at it, measures it, and has the result judged.
 import type { AgentStep, Driver, Host } from './driver';
 import type { Audit } from './audit';
+import { worse, type Ground } from './ground';
 import { present, type Shot } from './picture';
 
 export type Flow = { name: string; steps: AgentStep[]; expect?: string[]; absent?: string[] };
@@ -22,7 +23,8 @@ export async function look(host: Host, direct = false, labelled = false): Promis
 }
 const listed = ({ look, width, findings }: Audit) => findings.length ? findings.slice(0, 12).map(item => `- ${item.ours ? '' : '(on the site’s own part) '}${item.text}`).join('\n') : `- nothing (${look} page, ${width}px wide)`;
 
-export async function drive({ host, driver, flows, narrow, vision, errors, signal, progress }: {
+export async function drive({ host, driver, flows, narrow, vision, errors, signal, progress, ground, allowed }: {
+  /** How the page scrolled before the change, and why it may differ now. */ ground?: Ground; allowed?: string;
   host: Host; driver: Driver; flows: Flow[]; narrow: boolean; vision: boolean;
   errors(): Promise<string[] | undefined>; signal: AbortSignal; progress(text: string): void;
 }): Promise<Seen> {
@@ -45,6 +47,21 @@ export async function drive({ host, driver, flows, narrow, vision, errors, signa
   signal.throwIfAborted();
   await see('first view');
   await measure('the first view');
+  /** The page has to scroll as it did: that is measured, not judged. */
+  const scrolling = async (when: string, turn: boolean) => {
+    const now = await host.page('ground').catch(() => undefined);
+    if (!now) return;
+    const found = ground ? worse(ground, now) : [];
+    if (turn && !found.length && (now.scrolls || now.boxes.some(box => box.reach && box.tall)) && host.input && await host.input.ready()) {
+      const reach = async () => (await host.page('reach')) as number[], from = await reach();
+      const { width, height } = await host.page('frame').finally(() => host.page('pictured').catch(() => {}));
+      for (const by of [240, -240]) { await host.input.wheel(width / 2, height / 2, by); await new Promise(done => setTimeout(done, 350)); if (by > 0 && String(await reach()) === String(from)) found.push('turning the mouse wheel in the middle of the page moves nothing'); }
+    }
+    if (!found.length) { if (turn && ground) parts.push('Passed: the page scrolls as it did before the change.'); return; }
+    if (!allowed) faults++;
+    parts.push(`${allowed ? `The page scrolls differently (the user asked: ${allowed})` : 'FAILED: the page does not scroll as it did'} ${when}:\n${found.map(item => `- ${item}`).join('\n')}`);
+  };
+  await scrolling('on the first view', true);
   for (const [i, flow] of flows.entries()) {
     signal.throwIfAborted();
     progress(`Testing: ${flow.name}`);
@@ -58,7 +75,7 @@ export async function drive({ host, driver, flows, narrow, vision, errors, signa
     if (bad) faults++;
     parts.push(`${bad ? 'FAILED' : 'Passed'}: ${flow.name}\n${done.text.split('\n\n')[0]}${missing.length ? `\n${missing.join('\n')}` : ''}`);
     if (shots.length < 6) await see(`after “${flow.name}”`);
-    if (i === flows.length - 1) await measure('the last view');
+    if (i === flows.length - 1) { await measure('the last view'); await scrolling('after the last step', false); }
     if (done.declined) break;
   }
   if (narrow && host.input && await host.input.ready()) {

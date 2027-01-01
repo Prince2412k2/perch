@@ -6,7 +6,7 @@ Read this before designing anything. The default is clean, familiar and consiste
 Look at the page (screenshot, read what="layout"). Then answer for yourself:
 - What does this person come here to do, ten times a day? What once a month? What on the page do they never need? Clean means removing things, not painting them grey.
 - What did the user say or show? Their words and pictures outrank every default here. If they name a product (Linear, Obsidian, a newspaper), take how it is organized, how dense it is and what it leaves out, not only its colors.
-- What does the site already do well? Keep its language, its names for things and, unless asked otherwise, its accent color, so that the new part belongs there.
+- How does the site draw things? start_design measured it: theme, sizes, spaces, variables and the parts you named. The new part follows that as if the site had made it. Only when the user asked for a new look do you choose one yourself, and then everything added later follows that new look.
 
 ## 2. One plain plan
 Pick the layout people know from tools for this job: a list beside a detail view, a table with filters above it, a top bar with a side navigation, a single reading column, a board of columns. One main area, one main action. If you hesitate between two, take the one with fewer parts.
@@ -47,7 +47,7 @@ Asked: the user's own words, including complaints so far
 Approach: components            (or "restyle", and why components would be wrong)
 Layout: areas from left to right and top to bottom, with sizes, and what a narrow window does
 Removed: what no longer shows, and where to find it when needed
-Look: base, ink, accent, font, sizes, density, edges
+Look: the site's own (or new: base, ink, accent, font, sizes, density, edges)
 States: loading, empty, error, long text, many items
 Must work: the actions to test
 ```

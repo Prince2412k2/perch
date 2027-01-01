@@ -1,7 +1,8 @@
 :host { all: initial }
 .ui, .ui *, .ui *::before, .ui *::after { box-sizing: border-box }
 .ui { font: 400 var(--size)/1.45 var(--font); color: var(--ink); text-align: left; -webkit-font-smoothing: antialiased } .ui:not(.layer) { container-type: inline-size }
-.ui.full { width: 100%; height: 100%; background: var(--bg); overflow: hidden }
+.ui.full { width: 100%; height: 100%; background: var(--bg); overflow: hidden; overscroll-behavior: contain }
+.ui.part { background: var(--bg); contain-intrinsic-inline-size: var(--was, 0) } :host([data-bound]) .ui.part { flex: 1; min-height: 0; overflow: auto }
 .ui :where(h1,h2,h3,p,ul,ol,figure) { margin: 0; padding: 0; font: inherit; list-style: none }
 .ui :where(h1,h2,h3) { font-family: var(--display); font-weight: 600; line-height: 1.25; text-wrap: balance } .ui :where(h1) { font-size: 1.44em } .ui :where(h2) { font-size: 1.2em }
 .ui :where(button,input,select,textarea) { font: inherit; color: inherit; margin: 0 }

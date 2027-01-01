@@ -25,7 +25,7 @@ export type Host = {
   loaded(): Promise<void>;
   tabs?: { list(): Promise<TabInfo[]>; open(url: string, background: boolean): Promise<number>; use(id: number, show: boolean): Promise<void>; close(id: number): Promise<void> };
   /** Real mouse and keyboard input, when the browser offers it. */
-  input?: { ready(): Promise<boolean>; click(x: number, y: number, how?: string): Promise<void>; move(x: number, y: number): Promise<void>; drag(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void>; width(width?: number): Promise<void>; type(text: string): Promise<void>; key(combo: string): Promise<void>;
+  input?: { ready(): Promise<boolean>; click(x: number, y: number, how?: string): Promise<void>; wheel(x: number, y: number, by: number): Promise<void>; move(x: number, y: number): Promise<void>; drag(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void>; width(width?: number): Promise<void>; type(text: string): Promise<void>; key(combo: string): Promise<void>;
     /** Waits for the requests the last input caused. False when some are still open. */
     idle(): Promise<boolean>;
     dialog(): Dialog | undefined; answer(accept: boolean, text?: string): Promise<void>; answeredByUser(ms: number, signal: AbortSignal): Promise<string | undefined>;

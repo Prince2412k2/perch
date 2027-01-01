@@ -44,7 +44,7 @@ const shim = ([origin, role]) => {
     windows: { getCurrent: async () => ({ id: 1 }) },
     scripting: { executeScript: async () => [] },
     alarms: { create: async () => {}, clear: async () => {}, onAlarm: event() },
-    webNavigation: { getAllFrames: call('frames') },
+    webNavigation: { getAllFrames: call('frames'), onCommitted: on('webNavigation.onCommitted') },
     downloads: { onCreated: event(), download: async () => 1, search: async () => [{ state: 'complete', filename: 'x' }] },
     identity: { getRedirectURL: () => 'https://x.test/', launchWebAuthFlow: async () => '' },
     commands: { onCommand: on('commands.onCommand') }, action: { onClicked: event() }, sidePanel: { open: async () => {}, setPanelBehavior: async () => {} },
@@ -122,10 +122,12 @@ export async function launchStandin(rules, folder) {
     if (pages.has(page) || page === background) return;
     pages.set(page, serial++);
     page.on('pageerror', error => trouble.push(`${page.url()} ${error.message}`));
+    // What the page itself led to is a link; what the test opens was typed.
+    let led = false, was = page.url(); page.on('framenavigated', frame => { if (frame !== page.mainFrame() || page.url().split('#')[0] === was.split('#')[0] && !led) return; was = page.url(); if (background) void hear(background, 'webNavigation.onCommitted', { tabId: pages.get(page), frameId: 0, url: page.url(), transitionType: led ? 'link' : 'typed', transitionQualifiers: [] }).catch(() => {}); led = false; });
     let leaving = false; page.on('request', request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) leaving = true; }); page.on('framenavigated', frame => { if (frame !== page.mainFrame() || !leaving) return; leaving = false; for (const [key, owner] of ports) if (owner === page) { ports.delete(key); void hear(background, 'port.close', key).catch(() => {}); } if (background) void hear(background, 'tabs.onUpdated', pages.get(page), { url: page.url() }).catch(() => {}); });
     page.on('close', () => { pages.delete(page); arm.delete(page); if (active === page) active = [...pages.keys()].at(-1); });
     // The browser runs the user's scripts at the start of each document, before the page's own.
-    const early = await context.newCDPSession(page); await early.send('Page.enable'); arm.set(page, { early, ids: [] }); await rearm(page);
+    const early = await context.newCDPSession(page); await early.send('Page.enable'); early.on('Page.frameRequestedNavigation', () => { led = true; }); arm.set(page, { early, ids: [] }); await rearm(page);
     active ??= page;
   }
   background = await context.newPage();

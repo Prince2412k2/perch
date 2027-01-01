@@ -32,7 +32,7 @@ export const icons = {
 };
 export type IconName = keyof typeof icons;
 export const Icon = ({ name }: { name: IconName }) => <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d={icons[name]}/></svg>;
-export const IconButton = ({ name, label, onClick, class: extra = '', ...rest }: { name: IconName; label: string; onClick(): void; class?: string; [more: string]: unknown }) =>
+export const IconButton = ({ name, label, onClick, class: extra = '', ...rest }: { name: IconName; label: string; onClick(event: MouseEvent): void; class?: string; [more: string]: unknown }) =>
   <button type="button" class={`icon ${extra}`} title={label} aria-label={label} onClick={onClick} {...rest}><Icon name={name}/></button>;
 
 export const reduced = matchMedia('(prefers-reduced-motion: reduce)');

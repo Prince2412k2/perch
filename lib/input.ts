@@ -116,6 +116,7 @@ export function realInput(tab: () => number | undefined) {
       await touch('Input.dispatchMouseEvent', { ...at, type: 'mousePressed', buttons: 1, clickCount: 2 });
       await touch('Input.dispatchMouseEvent', { ...at, type: 'mouseReleased', clickCount: 2 });
     },
+    wheel: async (x: number, y: number, by: number) => { await touch('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: by }); },
     move: async (x: number, y: number) => { await touch('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); },
     async drag(from: { x: number; y: number }, to: { x: number; y: number }) {
       open.clear();

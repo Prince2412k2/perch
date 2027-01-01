@@ -20,7 +20,7 @@ const historyKey = (origin: string) => `history:${origin}`;
 /** `at` moves with every save, so a compiled script is stored once however many versions share it. */
 const buildKey = (change: Change) => `version-build:${change.id}:${change.at}`;
 /** What makes two states the same: hiding everything for a look at the original is not a new version. */
-const shape = (changes: Change[]) => JSON.stringify(changes.map(({ at: _, paused: __, ...change }) => change).sort((a, b) => a.id.localeCompare(b.id)));
+const shape = (changes: Change[]) => JSON.stringify(changes.map(({ at: _, paused: __, ground: ___, ...change }) => change).sort((a, b) => a.id.localeCompare(b.id)));
 
 export function describe(before: Change[], after: Change[]): string {
   const old = new Map(before.map(change => [change.id, change])), now = new Map(after.map(change => [change.id, change]));

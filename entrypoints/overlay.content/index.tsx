@@ -39,7 +39,7 @@ export default defineContentScript({
       opened.onMessage.addListener(message => {
         // Never draw from a partial update alone.
         if (message.full) ready = true;
-        if (message.view && ready) { running = (message.view.status ?? (running ? 'running' : '')) === 'running'; ui.view(message.view); }
+        if (message.view && ready) { running = (message.view.status ?? (running ? 'running' : '')) === 'running'; ui.view(message.view, message.full); }
         if (message.site) ui.site(message.site);
         if (message.models) ui.models(message.models);
       });

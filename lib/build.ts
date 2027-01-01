@@ -90,7 +90,7 @@ export function builder(wasm: () => Promise<WebAssembly.Module>, get: (url: stri
     const names = new Set<string>();
     const locals = (from: string, specifier: string) => tidy(`${from.slice(0, from.lastIndexOf('/'))}/${specifier}`);
     async function local(path: string) {
-      if (path !== folder && !path.startsWith(`${folder}/`) && !path.startsWith('/kit/')) throw new Error(`${path} is outside ${folder}.`);
+      if (path !== folder && !path.startsWith(`${folder}/`) && !path.startsWith('/kit/') && !path.startsWith('/design/')) throw new Error(`${path} is outside ${folder}.`);
       for (const end of ['', '.tsx', '.ts', '.jsx', '.js', '.css', '.json', '/index.tsx', '/index.ts', '/index.jsx', '/index.js']) if ((await read(path + end))?.text !== undefined) return path + end;
       throw new Error(`There is no file ${path}.`);
     }

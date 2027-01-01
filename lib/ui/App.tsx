@@ -12,15 +12,15 @@ import type { FileStats } from '../files';
 import { clamp, Icon, IconButton, reduced, type IconName } from './art';
 import { beats } from './beats';
 import { createFace, type Mood } from './face';
-import { ball, createBody, createThrow, least, usual, type Body, type Kind } from './motion';
+import { ball, createBody, createThrow, least, typeScale, usual, type Body, type Kind } from './motion';
 import { filesIn, readFile, Thumb } from './pictures';
 import { tintOf } from './tint';
 import { Steps, Talk, Thinking, turns } from './talk';
 
 export type Site = { origin: string; changes: Change[]; tools: SiteTool[]; files?: FileStats; versions?: Row[]; learned?: Run[];
   /** What it can do on every site: its guides, and its tools. */
-  skills?: { id: string; name: string }[]; abilities?: { name: string; label: string }[] };
-export type SiteCommand = { type: 'toggle-change' | 'toggle-all' | 'remove-change' | 'forget-tool' | 'clear-files' | 'restore' | 'forget-learned'; id: string };
+  skills?: { id: string; name: string }[]; /** The parts of the site's own design that were measured. */ parts?: { kind: string; edited: boolean }[]; abilities?: { name: string; label: string }[] };
+export type SiteCommand = { type: 'toggle-change' | 'toggle-all' | 'remove-change' | 'forget-tool' | 'forget-part' | 'clear-files' | 'restore' | 'forget-learned'; id: string };
 export type ModelCommand = { type: 'models' } | { type: 'model'; id: string };
 export type UiCommand = Command | SiteCommand | ModelCommand;
 export type PageTool = 'pick' | 'draw';
@@ -130,7 +130,20 @@ export function App({ view, site, surface, name = brand, models, send, start, co
 
   /** Kept with the chat's place, so that the menu is still open on the page that a version leads to. */
   const tab = open && site && !view.approval ? view.panel.menu : undefined;
-  const setTab = (next?: Tab) => { if (view.panel.menu !== next) patch({ panel: { ...view.panel, menu: next } }); };
+  /** Opened by keyboard, the menu is there at once. */
+  const [swift, hurry] = useState(false);
+  const setTab = (next?: Tab, event?: { detail?: number }) => { hurry(event?.detail === 0); if (view.panel.menu !== next) patch({ panel: { ...view.panel, menu: next } }); };
+  // The menu stays until it has gone back down.
+  const [last, keepTab] = useState(tab), page = tab ?? (open && !view.approval ? last : undefined);
+  useEffect(() => { if (tab) { keepTab(tab); return; } const timer = setTimeout(() => keepTab(undefined), swift ? 0 : 230); return () => clearTimeout(timer); }, [tab, swift]);
+  const turned = useRef(tab);
+  useEffect(() => {
+    if (!!turned.current === !!tab) return;
+    turned.current = tab;
+    if (!open || view.approval) return;
+    if (tab) shell.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus({ preventScroll: true });
+    else if (matchMedia('(pointer: fine)').matches) field.current?.focus({ preventScroll: true });
+  }, [tab]);
 
   // ---- Mood: the face shows what is going on.
   const state = useRef<Mood | undefined>(undefined);
@@ -378,24 +391,27 @@ export function App({ view, site, surface, name = brand, models, send, start, co
   const tools = (key: string, label: string, icon: IconName, run: () => void): ComponentChildren => <IconButton key={key} name={icon} label={label} onClick={() => { setMenu(undefined); setMore(false); run(); }}/>;
   const list = turns(view.lines), busyNow = busy && !view.approval, ended = list.at(-1);
 
-  const classes = ['shell', side, kind === 'peek' && 'peek', open && overlay && 'open', !overlay && 'panel open', mode && 'tool', big && 'big', overlay && room.height < 400 && 'short', moving && 'moving', (hidden || away) && 'shy', tab && 'folders'].filter(Boolean).join(' ');
+  /** Where the face is in the chat, as ui.css has it: from there it glides to its tab. */
+  const scale = typeScale(), tall = overlay && room.height < 400 ? { w: 68 * scale, y: 34 * scale } : { w: 96 * scale, y: 52 * scale };
+  const classes = ['shell', side, kind === 'peek' && 'peek', open && overlay && 'open', !overlay && 'panel open', mode && 'tool', big && 'big', overlay && room.height < 400 && 'short', moving && 'moving', (hidden || away) && 'shy', tab && 'folders', page && 'piled', swift && 'at-once'].filter(Boolean).join(' ');
   return <><div class={classes} ref={shell} data-mood={mood} data-c={tintOf({ mood, busy, needs: !!view.approval, points: !!mode })} onDragOver={over} onDrop={dropped} onPointerDown={wake} onKeyDown={event => {
     wake();
     if (event.key !== 'Escape' || mode) return;
-    if (menu || more) { setMenu(undefined); setMore(false); field.current?.focus(); } else if (tab) setTab(); else if (big) resize(false); else if (overlay && open) setOpen(false);
+    if (menu || more) { setMenu(undefined); setMore(false); field.current?.focus(); } else if (tab) setTab(undefined, { detail: 0 }); else if (big) resize(false); else if (overlay && open) setOpen(false);
   }}>
     <button type="button" class="face" aria-label={tab ? 'Back to chat' : 'Poke the assistant'} title={tab ? 'Back to chat' : undefined} tabIndex={open && !mode ? 0 : -1} onPointerDown={event => drag(event as any)}
-      onClick={tap(() => { if (tab) setTab(); else if (state.current) face.blink(); else { clearTimeout(calm.current); face.poke(); } })} ref={node => { if (node && face.node.parentNode !== node) node.append(face.node); }}/>
+      style={{ '--go': `${34 - Math.round(overlay ? size.w : room.width) / 2}px ${17 - tall.y}px`, '--small': 36 / tall.w }}
+      onClick={event => tap(() => { if (tab) setTab(undefined, event); else if (state.current) face.blink(); else { clearTimeout(calm.current); face.poke(); } })()} ref={node => { if (node && face.node.parentNode !== node) node.append(face.node); }}/>
     <section class="in" role="dialog" aria-label={name} inert={!open || !!mode}>{shown && <>
       {open && !mode && <div class="grab" onPointerDown={event => drag(event as any)} onDblClick={() => overlay && !phone && resize(!big)} aria-hidden="true"/>}
-      {!tab && <><div class="corner first">
+      <div class="corner first" inert={!!tab}>
         {!!view.lines.length && <IconButton name="compose" label="New chat" onClick={() => { send({ type: 'clear' }); setTab(); feel('hello', 1400); }}/>}
-        {site && !gate && <IconButton name="menu" label="Menu" aria-pressed={!!tab} onClick={() => setTab(tab ? undefined : 'history')}/>}</div>
-      <div class="corner last">
+        {site && !gate && <IconButton name="menu" label="Menu" aria-pressed={!!tab} onClick={event => setTab(tab ? undefined : 'history', event)}/>}</div>
+      <div class="corner last" inert={!!tab}>
         {!!site?.changes.length && <IconButton name={off ? 'hidden' : 'eye'} label={off ? 'Show my changes' : 'Show original site'} aria-pressed={!off} onClick={() => send({ type: 'toggle-all', id: '' })}/>}
         {overlay && !phone && <IconButton name={big ? 'smaller' : 'bigger'} label={big ? 'Make it smaller' : 'Make it bigger'} onClick={() => resize(!big)}/>}
-        {overlay && <IconButton name="close" label="Close chat" onClick={() => setOpen(false)}/>}</div></>}
-      <main class="log" ref={feed} tabIndex={0} aria-label="Conversation" onScroll={event => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div class="rows" ref={rows}>
+        {overlay && <IconButton name="close" label="Close chat" onClick={() => setOpen(false)}/>}</div>
+      <main class="log" ref={feed} inert={!!tab} tabIndex={0} aria-label="Conversation" onScroll={event => { const box = event.currentTarget; stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}><div class="rows" ref={rows}>
         {gate ? <div class="row them"><div class="card"><strong>{gate.title}</strong><p>{gate.text}</p></div></div> : <>
           {!view.lines.length && <article class="row them text"><div class="bubble"><p>Hi! What can I do for you?</p></div></article>}
           {list.map(turn => 'steps' in turn ? <Steps key={turn.key} lines={turn.steps} icons={view.icons} now={busy && turn === ended && !view.partial ? view.thought || '' : undefined}/>
@@ -410,7 +426,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
           {view.status === 'paused' && <p class="row aside">I stopped before this was finished.</p>}
         </>}
       </div></main>
-      <div class="dock" ref={dock}>
+      <div class="dock" ref={dock} inert={!!tab}>
         {!!nudges.length && <div class="nudges">{nudges.map(([label, run]) => <button type="button" key={label} onClick={run}>{label}</button>)}</div>}
         {gate ? <div class="ask"><button type="button" class="yes" onClick={gate.run}>{gate.yes}</button></div>
         : <>{!!view.queue?.length && <ul class="queue" aria-label="Next in line">{view.queue.map(item => <li key={item.id}><small>Next</small><span title={item.text}>{item.text}</span>
@@ -453,7 +469,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
         </>}
       </div>
       {held && <div class="drop"><Icon name="notes"/></div>}
-      {tab && site && <Menu site={site} tab={tab} busy={busy} width={overlay ? size.w : room.width} height={overlay ? size.h : room.height} send={send} open={setTab}/>}
+      {page && site && <Menu site={site} tab={page} leaving={!tab} tint={tintOf({ mood, busy, needs: false, points: false })} busy={busy} width={overlay ? size.w : room.width} height={overlay ? size.h : room.height} send={send} open={next => setTab(next)}/>}
     </>}</section>
     {mode && <div class="toolbar"><span role="status">{mode.hint}</span><div class="toolbar-kit">
       {mode.buttons.map(item => item.pen ? <button type="button" key={item.label} class="pen" style={{ '--pen': item.pen }} aria-label={item.label} aria-pressed={!!item.on} onClick={item.run}/>

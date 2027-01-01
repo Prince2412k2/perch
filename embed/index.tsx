@@ -98,7 +98,7 @@ export async function init(options: Options = {}) {
   async function send(message: UiCommand) {
     if (message.type === 'models') return void modelChoices({ provider: 'openrouter' }).then(ui.models, () => ui.models([]));
     if (message.type === 'model') { await kv.set('model', message.id.trim()); return session.account(await access()); }
-    if (message.type === 'clear-files') return;
+    if (message.type === 'clear-files' || message.type === 'forget-part') return;
     if (message.type === 'forget-tool') await session.memory.forget(location.origin, message.id);
     else if (message.type === 'forget-learned') await session.memory.clear(location.origin, message.id ? Number(message.id) : undefined);
     else if (message.type === 'restore') await sites.restore(location.origin, message.id);

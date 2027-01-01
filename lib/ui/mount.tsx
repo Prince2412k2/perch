@@ -120,7 +120,9 @@ export function mount(surface: Surface) {
 
   return {
     host,
-    view(patch: Partial<View>) {
+    /** With `full` it is the whole state, maybe of another chat: nothing of the last one stays. */
+    view(patch: Partial<View>, full = false) {
+      if (full) { if (view && patch.panel?.open !== view.panel.open) own = undefined; view = undefined; }
       // A state from before the user's last word on it. A question to the user still opens the chat.
       if (patch.panel && own && Date.now() - own.at < 2500 && patch.panel.open !== own.panel.open && !patch.approval) patch = { ...patch, panel: own.panel };
       if (patch.status && patch.status !== 'running') { work = undefined; clearTimeout(shy); } view = { ...view!, ...patch, ...('approval' in patch && !patch.approval && { approval: undefined }) }; redraw(); },

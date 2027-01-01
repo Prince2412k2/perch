@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { Icon, type IconName } from './icons';
+import { nearer } from './site';
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'solid' | 'outline' | 'quiet'; size?: 'small' | 'normal'; icon?: IconName };
 export const Button = ({ kind = 'outline', size = 'normal', icon, children, ...rest }: ButtonProps) =>
@@ -20,7 +21,7 @@ export function Tabs<T extends string>({ items, value, onChange, look = 'pill', 
     if (!by) return;
     const at = (items.findIndex(item => item.id === value) + by + items.length) % items.length;
     onChange(items[at]!.id);
-    (event.currentTarget.children[at] as HTMLElement).focus();
+    (event.currentTarget.children[at] as HTMLElement).focus({ preventScroll: true });
   };
   return <div className="k-tabs" role="tablist" aria-label={label} data-look={look} onKeyDown={move}>{items.map(item =>
     <button type="button" role="tab" key={item.id} aria-selected={item.id === value} tabIndex={item.id === value ? 0 : -1} onClick={() => onChange(item.id)}>{item.label}{item.count !== undefined && <> <small>{item.count}</small></>}</button>)}</div>;
@@ -47,7 +48,7 @@ export const Row = ({ lead, title, note, meta, actions, strong, layout = 'stack'
 export function List<T>({ items, id, row, onOpen, selected, label, empty }: { items: T[]; id(item: T): string; row(item: T): RowProps; onOpen(item: T): void; selected?: string; label: string; empty?: ReactNode }) {
   const [at, move] = useState(-1);
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (at >= 0) box.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [at]);
+  useEffect(() => { if (at >= 0) nearer(box.current?.children[at]); }, [at]);
   const press = (event: KeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
     const by = /^(ArrowDown|j)$/.test(event.key) ? 1 : /^(ArrowUp|k)$/.test(event.key) ? -1 : 0;

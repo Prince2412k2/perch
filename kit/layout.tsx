@@ -61,7 +61,7 @@ export function Window({ mod, id, title, start, tools, onClose, children }: { mo
 
 export function Dialog({ label, width = 520, onClose, children }: { label: string; width?: number; onClose(): void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null), float = useLayer();
-  useEffect(() => { const before = document.activeElement as HTMLElement | null; (box.current?.querySelector<HTMLElement>('input,button,select,textarea') ?? box.current)?.focus(); return () => before?.focus?.(); }, []);
+  useEffect(() => { const before = document.activeElement as HTMLElement | null; (box.current?.querySelector<HTMLElement>('input,button,select,textarea') ?? box.current)?.focus({ preventScroll: true }); return () => before?.focus?.({ preventScroll: true }); }, []);
   return <>{float(<div className="k-shade" onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
     <div className="k-dialog" role="dialog" aria-modal="true" aria-label={label} ref={box} tabIndex={-1} style={{ '--w': `${width}px` } as CSSProperties}>{children}</div></div>)}</>;
 }

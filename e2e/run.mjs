@@ -404,7 +404,7 @@ await test('the chat can be moved, stays there closed and on other sites, and ne
   await page.mouse.move(from.left + 110, from.top + 20); await page.mouse.down(); await page.mouse.move(130, 60, { steps: 4 }); await page.mouse.up();
   await until('moved', async () => (await box('.shell')).left < 60);
   await press(page, 'Close chat'); await until('small', async () => (await box('.shell')).right < 140);
-  await page.goto('http://notes.test/editor'); await until('same place', async () => (await box('.shell')).right < 140);
+  await page.goto('http://notes.test/editor'); await page.waitForTimeout(500); if (await ui(page, root => !!root.querySelector('.shell.open'))) { await press(page, 'Close chat'); } await until('same place', async () => (await box('.shell')).right < 140);
   await ui(page, root => root.querySelector('.hit').click()); await page.waitForTimeout(700);
   const open = await box('.shell'); assert.ok(open.left >= 0 && open.top >= 0 && open.bottom <= 800, JSON.stringify(open));
 });

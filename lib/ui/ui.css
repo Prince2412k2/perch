@@ -7,23 +7,31 @@
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 .root {
   color-scheme: light dark; direction: ltr; text-align: left; letter-spacing: normal;
-  --light: .928; --soft: .043; --butter: .054 92;
   --ink: #191919; --dim: #000000a3; --on: #fff; --mine: #191919; --mine-ink: #fff; --hover: #0000000f; --line: #0000003d; --pop: #fff; --bad: #a92a1c;
   --shadow: 0 1px 2px #00000014, 0 8px 24px #0000001f; --mark: oklch(.66 .15 305);
   --ease: cubic-bezier(.3, 1.12, .4, 1); --font: 400 14px/20px system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-/* After dark: the same pastels, dusty and deep, all clearly lighter than a dark page. */
+/* After dark: the same colours, deep and as clear as by day, all lighter than a dark page. */
 @media (prefers-color-scheme: dark) { .root {
-  --light: .425; --soft: .025; --butter: .02 82;
-  --ink: #f3f3f3; --dim: #ffffffb0; --on: #ffffff1f; --mine: #17181b; --mine-ink: #f3f3f3; --hover: #ffffff17; --line: #ffffff4d; --pop: #2b2c30; --bad: #ffb4a6;
+  --ink: #f3f3f3; --dim: #ffffffc2; --on: #ffffff1a; --mine: #17181b; --mine-ink: #f3f3f3; --hover: #ffffff17; --line: #ffffff4d; --pop: #2b2c30; --bad: #ffb4a6;
   --shadow: 0 1px 2px #0003, 0 8px 24px #0004;
 } }
-[data-c=rest] { --c: oklch(calc(var(--light) + .015) var(--butter)); }
-[data-c=work] { --c: oklch(var(--light) var(--soft) 240); }
-[data-c=done] { --c: oklch(var(--light) calc(var(--soft) * 1.1) 160); }
-[data-c=show] { --c: oklch(calc(var(--light) - .01) var(--soft) 305); }
-[data-c=need] { --c: oklch(calc(var(--light) - .005) var(--soft) 355); }
-[data-c=wrong] { --c: oklch(calc(var(--light) - .025) calc(var(--soft) * 1.4) 34); }
+/* Pastels with colour in them: each as full as the others, near what a screen can show this light, and none of them loud.
+   Text on them, the dim one too, keeps 4.5 to 1 (colors.test.ts). */
+[data-c=rest] { --c: oklch(.915 .088 90); }
+[data-c=work] { --c: oklch(.868 .072 238); }
+[data-c=done] { --c: oklch(.882 .088 158); }
+[data-c=show] { --c: oklch(.852 .082 304); }
+[data-c=need] { --c: oklch(.866 .078 358); }
+[data-c=wrong] { --c: oklch(.845 .084 36); }
+@media (prefers-color-scheme: dark) {
+  [data-c=rest] { --c: oklch(.405 .063 84); }
+  [data-c=work] { --c: oklch(.39 .07 244); }
+  [data-c=done] { --c: oklch(.39 .066 160); }
+  [data-c=show] { --c: oklch(.39 .088 304); }
+  [data-c=need] { --c: oklch(.395 .091 358); }
+  [data-c=wrong] { --c: oklch(.39 .1 34); }
+}
 
 button, input, textarea, select { font: inherit; color: inherit; border: 0; background: none; outline: none; }
 button { cursor: pointer; }
@@ -235,22 +243,45 @@ textarea::placeholder { color: var(--dim); opacity: 1; white-space: nowrap; over
 .pick.more { flex: none; color: var(--dim); font-size: 12px; }
 .pick.more:hover { color: var(--ink); background: var(--hover); }
 
-/* ---------- The menu: the card turns into a pile of folders, and the face is the tab of the chat ---------- */
-.folders.shell { box-shadow: none; overflow: visible; }
-.folders.shell::before { visibility: hidden; }
-.folders :is(.log, .dock) { visibility: hidden; }
-.folders .face { left: 34px; top: 17px; width: 36px; z-index: 5; }
+/* ---------- The menu: the card is the folder at the back, the others come up in front of it, and the face is its tab ----------
+   One move, there and back: the face glides to its place and leads, the front folder rises, the words of the chat give way to
+   those of the menu. The card keeps its size, so the page behind never shifts. Only transform and opacity move, as transitions:
+   turned around halfway it goes back from where it is. Nothing here has a filter, and the folders behind end below the edge of
+   the one in front, so that no edge is drawn twice. */
+.piled.shell { overflow: visible; --turn: .2s; }
+.folders.shell { box-shadow: 0 0 0 #0000; --turn: .25s; --late: 1; }
+.shell { --out: cubic-bezier(.23, 1, .32, 1); }
+.piled.shell { transition: transform .3s var(--ease), box-shadow var(--turn); }
+.piled.shell::before { transition: background .9s, opacity .08s; }
+/* It goes only once the front folder covers it: in between nothing of the page shows through. */
+.folders.shell::before { opacity: 0; transition: background .9s, opacity .1s .13s; }
+.face { transform-origin: 0 0; transition: translate .2s var(--out), scale .2s var(--out); }
+.folders .face { transition-duration: .25s; z-index: 5; translate: var(--go); scale: var(--small); }
+.shell :is(.log, .dock, .corner) { transition: opacity .16s .05s, visibility 0s; }
+.folders :is(.log, .dock, .corner) { opacity: 0; visibility: hidden; transition: opacity .1s, visibility 0s .1s; }
 .folders .grab { height: 60px; }
 .folds { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; padding-top: var(--sheet); pointer-events: none; }
-.folds > :not(svg) { pointer-events: auto; }
-.fold { position: absolute; left: 0; overflow: visible; z-index: calc(3 - var(--d)); filter: drop-shadow(0 -1px 1px #00000012); animation: pile .35s var(--ease) backwards; animation-delay: calc(var(--d) * 30ms); transition: top .3s var(--ease); }
+.folds.in > :is(.tabs, .parts, .foot) { pointer-events: auto; }
+.folds::before { content: ""; position: absolute; z-index: 0; inset: var(--sheet) 0 0; border-radius: 24px; box-shadow: var(--shadow); opacity: 0; transition: opacity var(--turn); }
+.folds.in::before { opacity: 1; }
+.fold { position: absolute; left: 0; top: 0; overflow: visible; z-index: calc(4 - var(--d)); opacity: 0; transform: translateY(calc(var(--at) + 36px)); transition: transform .2s var(--out), opacity .14s .04s; }
+.folds.in .fold { opacity: 1; transform: translateY(var(--at)); transition: transform .25s var(--out) calc(var(--d) * var(--late, 0) * 30ms), opacity .12s calc(var(--d) * var(--late, 0) * 30ms); }
+/* The chat's own folder is the card itself: it is there from the start and does not travel. */
+.fold.chat, .folds.in .fold.chat { opacity: 1; transform: none; z-index: 0; transition: none; }
+.folds:not(.in) .fold.chat { opacity: 0; transition: opacity .1s .1s; }
 .fold path { fill: var(--c); pointer-events: auto; }
-.fold.front { filter: drop-shadow(0 -1px 1px #00000012) drop-shadow(0 8px 12px #0000001f); }
-@keyframes pile { from { opacity: 0; transform: translateY(40px); } }
-.tabs { position: absolute; z-index: 4; inset: 0 0 auto; }
-.tabs button { position: absolute; height: 32px; line-height: 34px; text-align: center; font-weight: 500; border-radius: 12px; transition: top .3s var(--ease); }
+.folds:not(.in) .fold path { pointer-events: none; }
+.tabs { position: absolute; z-index: 5; inset: 0 0 auto; }
+.tabs button { position: absolute; top: 0; height: 32px; line-height: 34px; text-align: center; font-weight: 500; border-radius: 12px; opacity: 0; transform: translateY(calc(var(--at) + 36px)); transition: transform .2s var(--out), opacity .1s; }
+.folds.in .tabs button { opacity: 1; transform: translateY(var(--at)); transition: transform .25s var(--out) calc(var(--d) * var(--late, 0) * 30ms), opacity .12s calc(var(--d) * var(--late, 0) * 30ms); }
 .tabs button:focus-visible { outline-offset: -4px; }
-.parts { position: relative; z-index: 4; flex: 1; min-height: 0; overflow: hidden auto; padding: 24px 24px 16px; scrollbar-width: none; overscroll-behavior: contain; animation: appear .25s .1s backwards; }
+/* From one folder to the next there is no order to come up in. */
+.folds.still { --late: 0; }
+.parts { position: relative; z-index: 5; flex: 1; min-height: 0; overflow: hidden auto; padding: 24px 24px 16px; scrollbar-width: none; overscroll-behavior: contain; animation: appear .16s backwards; }
+.parts, .foot { opacity: 0; transition: opacity .1s; }
+.folds.in > :is(.parts, .foot) { opacity: 1; transition: opacity .16s .06s; }
+/* By keyboard it is simply there. */
+.at-once, .at-once::before, .at-once * { transition-duration: 0s !important; transition-delay: 0s !important; animation-duration: 0s !important; }
 .parts:focus-visible { outline: none; }
 .parts h3 { font-size: 12px; line-height: 16px; font-weight: 400; margin-bottom: 4px; color: var(--dim); }
 .parts section + section { margin-top: 24px; }
@@ -278,7 +309,7 @@ textarea::placeholder { color: var(--dim); opacity: 1; white-space: nowrap; over
 .version :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .version strong { font-weight: 400; }
 .version[aria-current] strong { font-weight: 500; }
-.foot { position: relative; z-index: 4; flex: none; display: flex; max-height: 50%; padding: 0 24px 12px; }
+.foot { position: relative; z-index: 5; flex: none; display: flex; max-height: 50%; padding: 0 24px 12px; }
 .foot > .icon { position: absolute; top: 0; right: 16px; }
 .now { flex: 1; min-width: 0; max-height: 100%; align-self: stretch; overflow: hidden auto; scrollbar-width: none; }
 .now .item .icon { margin-right: -4px; }
@@ -362,7 +393,7 @@ canvas.cover { touch-action: none; }
 .tells .on:hover { background: var(--mine); opacity: .85; }
 
 .shell.panel { inset: 0 !important; width: 100%; height: 100%; border-radius: 0; box-shadow: none; transform: none !important; }
-.panel.folders { background: var(--pop); overflow: hidden; }
+.panel.piled { background: var(--pop); overflow: hidden; }
 .shell.panel .grab { cursor: default; }
 .shy { opacity: 0 !important; transition: none !important; }
 .short { --face: 68px !important; --face-y: 34px !important; }
@@ -370,5 +401,6 @@ canvas.cover { touch-action: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A thumb needs more room than a pointer, and phones zoom into fields with small text. */
 @media (pointer: coarse) { .shell, .lesson { --key: 44px; } .shell :is(textarea, input), .tune textarea { font-size: 16px !important; } .icon.small { width: 36px; height: 36px; } textarea { height: 44px; padding-block: 12px; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .stroke { stroke-dashoffset: 0; } .mark-highlight .stroke { opacity: 1; } }
+/* For who asks for less motion nothing travels: the menu and the chat only fade into each other. */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .folds :is(.fold, .tabs button, .parts, .foot), .shell :is(.log, .dock, .corner) { transition: opacity .12s !important; } .folds:not(.in) :is(.fold, .tabs button) { transform: translateY(var(--at)) !important; } .stroke { stroke-dashoffset: 0; } .mark-highlight .stroke { opacity: 1; } }
 @media print { :host { display: none; } }

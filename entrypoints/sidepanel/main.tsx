@@ -14,7 +14,7 @@ function connect() {
   if (port) return;
   const opened = port = browser.runtime.connect({ name: 'anybot' });
   opened.onMessage.addListener(message => {
-    if (message.view && (view || message.full)) view = { ...view!, ...message.view, ...('approval' in message.view && !message.view.approval && { approval: undefined }) };
+    if (message.view && (view || message.full)) view = { ...(message.full ? {} as View : view!), ...message.view, ...('approval' in message.view && !message.view.approval && { approval: undefined }) };
     if (message.site) site = message.site;
     if (message.models) models = message.models;
     draw();

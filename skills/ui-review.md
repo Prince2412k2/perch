@@ -12,12 +12,13 @@ Aim at controls by name; for drawings use a point like "640,300" taken from a sc
 
 ## Judge the pictures
 Look at each before reading the findings, for five seconds: what do I see first? Is that the most important thing? Then:
-1. Does it answer what the user asked, in their words? A complaint they made before that is still true fails the review by itself.
-2. Would someone who knows tools of this kind trust it at once? Anything strange without a reason fails: invented controls, decoration, two buttons of the same kind that look different. Unusual is right only where the user asked for it.
-3. Is there anything to remove? Text, borders, boxes, colors, controls.
-4. Is order clear from space, weight and size? Few edges, equal gaps for equal things, tight groups with clear room between them, more room above a heading than below.
-5. Is anything broken: patches in a different color, cut text, things covering each other, unreadable contrast, dead controls, empty areas?
-6. Real content: long names, many items, few items, none.
+1. Does it belong to the page around it: same font, sizes, colors, corners and spacing as the site's own parts next to it, or the new look the user asked for? A part that looks brought in from elsewhere fails.
+2. Does it answer what the user asked, in their words? A complaint they made before that is still true fails the review by itself.
+3. Would someone who knows tools of this kind trust it at once? Anything strange without a reason fails: invented controls, decoration, two buttons of the same kind that look different. Unusual is right only where the user asked for it.
+4. Is there anything to remove? Text, borders, boxes, colors, controls.
+5. Is order clear from space, weight and size? Few edges, equal gaps for equal things, tight groups with clear room between them, more room above a heading than below.
+6. Is anything broken: patches in a different color, cut text, things covering each other, unreadable contrast, dead controls, empty areas?
+7. Real content: long names, many items, few items, none.
 
 ## The checklist
 Each point that fails is named with its place. What a picture cannot show, judge from the steps and measurements, and leave it out if they say nothing.

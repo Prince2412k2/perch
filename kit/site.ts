@@ -6,6 +6,10 @@ export type Mod = {
   name: string; ready: Promise<void>;
   el(tag: string, props?: Record<string, unknown>, ...children: unknown[]): HTMLElement;
   place(position: 'before' | 'after' | 'prepend' | 'append' | 'replace', selector: string, el: Element): Element;
+  /** A box of your own in place of a part of the site. */
+  section(selector: string, how?: { grow?: boolean }): HTMLElement;
+  /** That part of the site itself, shown over the page when asked for. */
+  popup(selector: string, how?: { side?: 'left' | 'right' | 'center'; width?: number }): { open(): void; close(): void; toggle(): void };
   listen(target: EventTarget, type: string, work: (event: any) => unknown, how?: AddEventListenerOptions): void;
   every(ms: number, work: () => unknown): void; cleanup(work: () => void): void; log(...items: unknown[]): void;
   wait(selector: string, ms?: number): Promise<Element>;
@@ -46,6 +50,14 @@ export function fill(field: Element | null | undefined, value: string) {
   field.dispatchEvent(new Event('input', { bubbles: true }));
   field.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
+}
+/** Brings an item into view inside the box that scrolls it, and never moves the page. */
+export function nearer(el: Element | null | undefined) {
+  let box = el?.parentElement ?? null;
+  while (box && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  if (!el || !box) return;
+  const at = el.getBoundingClientRect(), room = box.getBoundingClientRect();
+  if (at.top < room.top) box.scrollTop -= room.top - at.top; else if (at.bottom > room.bottom) box.scrollTop += Math.min(at.bottom - room.bottom, at.top - room.top);
 }
 export const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
