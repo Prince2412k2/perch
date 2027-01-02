@@ -1,8 +1,10 @@
 // Turns the model's steps into page actions, whatever is hosting the page.
+import { evaluated } from './mods';
 import { clip, type PageCommands, type Result, type Step, type Target, type Upload } from './page';
 import type { Dialog, Seen } from './input';
 import { riskyClick, riskyPress, riskyQuestion, type ApprovalMode, carriesData } from './risk';
 import type { Guard } from './guard';
+import { hold, release } from './quiet';
 
 export type TabInfo = { id: number; title: string; url: string; active: boolean; current: boolean };
 export type Host = {
@@ -72,6 +74,18 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
     try { await work(real); } finally { await host.page('veil', { how: '' }).catch(() => {}); }
   }
 
+  /** During a review: the change whose own controls keep everything in this browser, so that trying them needs no question. */
+  let quiet = '';
+  /** Presses such a control. What it still tries to send or to press elsewhere is held back, and then it is a case for the user after all. */
+  async function held(work: () => Promise<unknown>) {
+    const run = async (code: string) => { const reply = await host.code!.run(evaluated(code)); if (reply.error) throw new Error(reply.error); return reply.value; };
+    await run(hold(quiet));
+    let hits: string[] = [];
+    try { await work(); await new Promise(done => setTimeout(done, 250)); }
+    finally { hits = JSON.parse(await run(release).catch(() => undefined) ?? '[]') as string[]; }
+    if (hits.length) throw new Error(`This does more than keep something in the browser (${[...new Set(hits)].join(', ')}), so it was held back. To try it for real, give the step with confirm: the user is asked then.`);
+  }
+
   /** Runs one step and returns what was done. Throws when it could not be done. */
   async function step(item: AgentStep, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted();
@@ -91,7 +105,8 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
     if (item.click !== undefined) {
       const at = must(await host.page('target', { target: item.click })) as Target;
       const spot = /^\s*\d+\s*,\s*\d+\s*$/.test(item.click);
-      await allow(!!why || riskyClick(at), `Click ${quote(at.name || at.kind)}`, why, signal);
+      const risky = riskyClick(at), local = risky && !why && !!quiet && at.own === quiet;
+      await allow(!!why || risky && !local, `Click ${quote(at.name || at.kind)}`, why, signal);
       signal.throwIfAborted();
       // The user stays in their tab, and so does the agent.
       if (at.newTab && host.tabs && !item.how) {
@@ -99,13 +114,17 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
         await settle();
         return `clicked ${quote(at.name)}, a link for a new tab, and opened it in this tab instead`;
       }
-      if (spot) await through(async real => real ? host.input!.click(at.x, at.y, item.how) : void await host.page('click', { ref: at.ref, how: item.how }));
-      else if (at.hittable && host.input && await host.input.ready()) {
-        // The approval may have taken a while and attaching can move the layout: aim again.
-        const now = must(await host.page('target', { target: at.ref })) as Target;
-        if (now.hittable) await host.input.click(now.x, now.y, item.how);
-        else must(await host.page('click', { ref: at.ref, how: item.how }));
-      } else must(await host.page('click', { ref: at.ref, how: item.how }));
+      const press = async () => {
+        if (spot) await through(async real => real ? host.input!.click(at.x, at.y, item.how) : void await host.page('click', { ref: at.ref, how: item.how }));
+        else if (at.hittable && host.input && await host.input.ready()) {
+          // The approval may have taken a while and attaching can move the layout: aim again.
+          const now = must(await host.page('target', { target: at.ref })) as Target;
+          if (now.hittable) await host.input.click(now.x, now.y, item.how);
+          else must(await host.page('click', { ref: at.ref, how: item.how }));
+        } else must(await host.page('click', { ref: at.ref, how: item.how }));
+        if (local) await settle();
+      };
+      await (local ? held(press) : press());
       await settle();
       return `${item.how === 'double' ? 'double-clicked' : item.how === 'right' ? 'right-clicked' : 'clicked'} ${at.name ? `${at.kind} ${quote(at.name)}` : `an unnamed ${at.kind}`}${item.how === 'shift' || item.how === 'control' ? ` holding ${item.how}` : ''}${at.cover ? ` (it was covered by ${quote(at.cover)})` : ''}`;
     }
@@ -141,15 +160,20 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
     }
     if (item.press !== undefined) {
       const focus = await host.page('focus');
-      await allow(!!why || riskyPress(item.press, focus), `Press ${item.press}${focus.name ? ` in ${quote(focus.name)}` : ''}`, why, signal);
+      const risky = riskyPress(item.press, focus), local = risky && !why && !!quiet && focus.own === quiet && /^enter$/i.test(item.press);
+      await allow(!!why || risky && !local, `Press ${item.press}${focus.name ? ` in ${quote(focus.name)}` : ''}`, why, signal);
       signal.throwIfAborted();
-      if (host.input && await host.input.ready()) await host.input.key(item.press);
-      else {
-        const parts = item.press.length > 1 ? item.press.split('+') : [item.press];
-        const key = parts.pop()!;
-        const name = key.toLowerCase() === 'space' ? ' ' : key;
-        await host.page('press', { key: name, code: codes[name] ?? (name.length === 1 ? `Key${name.toUpperCase()}` : name), modifiers: parts });
-      }
+      const press = async () => {
+        if (host.input && await host.input.ready()) await host.input.key(item.press!);
+        else {
+          const parts = item.press!.length > 1 ? item.press!.split('+') : [item.press!];
+          const key = parts.pop()!;
+          const name = key.toLowerCase() === 'space' ? ' ' : key;
+          await host.page('press', { key: name, code: codes[name] ?? (name.length === 1 ? `Key${name.toUpperCase()}` : name), modifiers: parts });
+        }
+        if (local) await settle();
+      };
+      await (local ? held(press) : press());
       await settle();
       return `pressed ${item.press}`;
     }
@@ -229,7 +253,11 @@ export function createDriver(host: Host, gate: Gate, fileFor?: (name: string) =>
     loading = !done;
   }
 
-  async function act(steps: AgentStep[], signal: AbortSignal) {
+  async function act(steps: AgentStep[], signal: AbortSignal, own = '') {
+    quiet = own;
+    try { return await row(steps, signal); } finally { quiet = ''; }
+  }
+  async function row(steps: AgentStep[], signal: AbortSignal) {
     const log: string[] = [];
     let failed = false, declined = false;
     loading = false;

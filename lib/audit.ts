@@ -4,7 +4,7 @@ import { squash, clip } from './page';
 type Rgba = [number, number, number, number];
 type Tools = {
   own(): Element | undefined; shadow(el: Element): ShadowRoot | null; topAt(x: number, y: number): Element | null;
-  controls(): HTMLElement[]; nameOf(el: HTMLElement): string; visible(el: HTMLElement): boolean; inView(el: HTMLElement): boolean; seesText(wanted: string): boolean;
+  controls(): HTMLElement[]; nameOf(el: HTMLElement): string; visible(el: HTMLElement): boolean; inView(el: HTMLElement): boolean; seesText(wanted: string): boolean; seesName(wanted: string): boolean;
 };
 export type Finding = { ours: boolean; text: string };
 export type Audit = { look: 'dark' | 'light'; width: number; findings: Finding[] };
@@ -16,7 +16,7 @@ export const luminance = ([r, g, b]: readonly number[]) => {
 export const ratio = (a: readonly number[], b: readonly number[]) => { const [x, y] = [luminance(a), luminance(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 const over = (top: Rgba, under: Rgba): Rgba => [0, 1, 2].map(i => top[i]! * top[3] + under[i]! * (1 - top[3])).concat(1) as Rgba;
 
-export function createAudit({ own, shadow, topAt, controls, nameOf, visible, inView, seesText }: Tools) {
+export function createAudit({ own, shadow, topAt, controls, nameOf, visible, inView, seesText, seesName }: Tools) {
   let pen: CanvasRenderingContext2D | null | undefined;
   const known = new Map<string, Rgba>();
   /** Any CSS color, also oklch() and the like, as numbers. */
@@ -180,7 +180,7 @@ export function createAudit({ own, shadow, topAt, controls, nameOf, visible, inV
   async function shows({ text, not }: { text: string; not?: boolean }) {
     const wanted = squash(text).toLowerCase(), end = Date.now() + 3000;
     for (;;) {
-      if (seesText(wanted) !== !!not) return true;
+      if (seesText(wanted) !== !!not || !not && seesName(wanted)) return true;
       if (Date.now() > end) return false;
       await new Promise(done => setTimeout(done, 120));
     }

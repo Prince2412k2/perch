@@ -92,7 +92,20 @@ export function createGround({ own }: Tools) {
     walk(document);
     return found;
   }
-  return { ground, locks, reach };
+  /** Whether the wheel has anything to move at this point: the page, or a box that lies there, also below what covers it. */
+  function turns({ x, y }: { x: number; y: number }): boolean {
+    const page = document.scrollingElement ?? document.documentElement;
+    const room = (el: Element) => el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY);
+    if (ground().scrolls && page.scrollHeight > innerHeight + 4) return true;
+    const at = (root: Document | ShadowRoot): boolean => root.elementsFromPoint(x, y).some(el => {
+      if (el === own()) return false;
+      if (el.shadowRoot && el.shadowRoot !== root && at(el.shadowRoot)) return true;
+      for (let node: Element | null = el; node && node !== page && node !== document.body; node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null) if (room(node)) return true;
+      return false;
+    });
+    return at(document);
+  }
+  return { ground, locks, reach, turns };
 }
 
 /** What is worse about the scrolling than it was. Nothing to say when only the amount of content differs. */

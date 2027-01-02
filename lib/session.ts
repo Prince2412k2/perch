@@ -50,7 +50,7 @@ export type Command =
   | { type: 'ui'; patch: Partial<Pick<View, 'draft' | 'panel' | 'mode' | 'consent' | 'attachments' | 'images' | 'files' | 'aside'>> };
 
 /** What the user asked for last. What is saved for it is one version of a site. */
-type Task = { id: string; goal: string };
+type Task = { id: string; goal: string; /** The line of the chat that it began with. */ from?: number };
 /** A message with all that came along, as it was sent. `line` is where the chat shows it. */
 type Sent = { id: string; text: string; attachments: Attachment[]; images: Picture[]; files: Omit<Given, 'text' | 'data'>[]; shown: Omit<Line, 'id'>; line?: number };
 type Prompt = Exclude<Extract<Message, { role: 'user' }>['content'], string>;
@@ -60,6 +60,9 @@ const interrupted = 'Interrupted: the page or the extension reloaded while this 
   'Read the page to see what happened before doing it again.';
 const yes = /^(y|yes|yep|ok|okay|sure|confirm|approve|allow|go ahead|do it|yes please)[.! ]*$/i;
 const no = /^(n|no|nope|cancel|don'?t|decline|no thanks)[.! ]*$/i;
+
+/** Marks a part of a tool's result that we wrote and no page had a hand in: it stays outside of what is marked as page content. */
+const mine = 'own';
 
 /** Said when the provider changes in the middle of a task. */
 const switched = 'You switched to another provider, so I stopped here. Press Continue to go on with the new one.';
@@ -237,7 +240,7 @@ export function createSession(options: {
   let waiting: Sent[] = [], unread: Sent[] = [];
   /** What the agent gets as soon as it runs, and which message each of these is. */
   let early: AgentMessage[] = [];
-  const sentAs = new Map<AgentMessage, Sent>();
+  const sentAs = new Map<AgentMessage, Sent>(), heardWith = new WeakMap<AgentMessage, string>();
   /** Aborted once the plan has changed, until the agent has heard of it. */
   let course = new AbortController(), ending: { next?: Sent } | undefined, tooling = '', patience: ReturnType<typeof setTimeout> | undefined;
   /** One message after the other is understood, each in the light of the last. */
@@ -329,7 +332,9 @@ export function createSession(options: {
     const trace: Trace = doing = { steps: [], failed: [], units: [], origin: '', declined: false, learned: false, usedTool: false, reviews: 0, points: '' };
     // Work that was never tested is not done: the agent is sent back before the user hears "done".
     let sentBack = 0;
-    const unfinished = () => !!options.design && sentBack < 2 && trace.reviews < 4 && (trace.review === 'due' || trace.review === 'revise');
+    /** An answer that was held back for that. It is shown after all when no other one follows. */
+    let kept = '';
+    const unfinished = () => !!options.design && !sentBack && trace.reviews < 4 && (trace.review === 'due' || trace.review === 'revise');
     let stuck = false, noting: (() => Promise<unknown>) | undefined;
     let outcome = 'ok' as 'ok' | 'failed' | 'stopped';
     try {
@@ -345,7 +350,11 @@ export function createSession(options: {
       const tools = makeTools({
         host, gate, sites, memory, trace, shell: options.shell, files: options.files, build: options.build, guard, unpack: options.unpack,
         vision: () => model.input.includes('image'), design: options.design,
-        asked: () => view.lines.filter(item => item.kind === 'user').slice(-6).map(item => `- ${item.text.slice(0, 1200)}`).join('\n'),
+        asked: () => {
+          const all = view.lines.filter(item => item.kind === 'user').slice(-6), from = task?.from ?? 0, list = (items: Line[]) => items.map(item => `- ${item.text.slice(0, 1200)}`).join('\n');
+          const now = all.filter(item => item.id >= from), before = all.filter(item => item.id < from);
+          return [`What the user said for this job, oldest first:\n${list(now.length ? now : all.slice(-1))}`, ...(now.length && before.length ? [`Said before it, perhaps about other jobs:\n${list(before)}`] : [])].join('\n\n');
+        },
         guided: () => !!agent?.state.messages.some(message => message.role === 'toolResult' && message.content.some(part => part.type === 'text' && part.text.startsWith(lasting))),
         ask: async (system, text, images, signal) => {
           const reply = await (await stream(model, { messages: [{ role: 'system', content: system, timestamp: Date.now() },
@@ -373,13 +382,13 @@ export function createSession(options: {
       const current = agent = new Agent({
         initialState: {
           model, thinkingLevel: model.reasoning ? 'low' : 'off', tools: await loadout(),
-          systemPrompt: `${instructions}\n\n${limits(means)}` + (options.design ? `\n\n${designing}` : '') + (options.extra ? `\n\nAbout this site, from its owner:\n${options.extra}` : ''),
+          systemPrompt: `${instructions}\n\n${limits(means)}\n\nToday is ${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.` + (options.design ? `\n\n${designing}` : '') + (options.extra ? `\n\nAbout this site, from its owner:\n${options.extra}` : ''),
           messages: repair(messages, interrupted),
         },
         streamFn: stream, toolExecution: 'sequential', steeringMode: 'all', sessionId: thread,
         identity: { attribution: null, client: 'any-bot' } as any,
         transformContext: async list => trimOld(list).map(message => message.role !== 'toolResult' ? message
-          : { ...message, content: message.content.map(part => part.type === 'text' ? { ...part, text: framed(message.toolName, part.text) } : part) }),
+          : { ...message, content: message.content.map(part => part.type !== 'text' ? part : mine in part ? { type: 'text' as const, text: part.text } : { ...part, text: framed(message.toolName, part.text) }) }),
         // The set of learned tools follows the site the agent is on.
         prepareNextTurnWithContext: async ({ context }) => ({ context: { ...context, tools: await loadout() }, ...(model.reasoning && { thinkingLevel: thought() }) }),
         prepareRequest: async ({ context }, signal) => {
@@ -407,7 +416,7 @@ export function createSession(options: {
           const met = walls.get(toolCall.name) ?? new Map<string, number>(), what = wall(result.content.map(part => part.type === 'text' ? part.text : '').join('\n')), times = course.signal.aborted || trace.declined ? 0 : (met.get(what) ?? 0) + 1;
           walls.set(toolCall.name, met.set(what, times));
           const text = facing(Math.max(times, count >= 3 ? count : 0));
-          return text ? { content: [...result.content, { type: 'text', text }] } : undefined;
+          return text ? { content: [...result.content, { type: 'text', text, [mine]: true } as { type: 'text'; text: string }] } : undefined;
         },
       });
 
@@ -446,6 +455,7 @@ export function createSession(options: {
             if (why && !(last?.kind === 'why' && last.text === why)) line({ kind: 'why', text: why }, { partial: '', thought: '' });
             else if (said && !hidden && !early && !why) line({ kind: 'text', text: said }, { partial: '', thought: '' });
             else if (view.partial || view.thought) update({ partial: '', thought: '' });
+            if (said && !acts) kept = early ? said : '';
             if (said) owed = false;
             if (event.message.stopReason === 'error') {
               outcome = 'failed';
@@ -457,7 +467,7 @@ export function createSession(options: {
           await persist();
         }
         // Before it goes on, or ends: what was said meanwhile counts for the next step.
-        if (event.type === 'turn_end') await understood();
+        if (event.type === 'turn_end') { await understood(); await freshen(); }
         if (event.type === 'tool_execution_start') {
           tooling = event.toolName;
           const title = toolTitle(event.toolName, event.args, called, here), site = event.toolName === 'act' || event.toolName === 'tabs' || event.toolName === 'read' ? sitesIn(title)[0] : undefined;
@@ -490,6 +500,7 @@ export function createSession(options: {
         sentBack++;
         await current.prompt({ role: 'user', content: reviewRequest(trace.reviewing ?? '', trace.review === 'revise'), timestamp: Date.now() });
       }
+      if (kept && turn === spell && !off() && !hidden && outcome === 'ok') line({ kind: 'text', text: kept });
       // Cleared meanwhile: nothing of it comes back.
       if (turn !== spell) { if (agent === current) agent = undefined; return 'stopped'; }
       if (!halted) messages = current.state.messages.filter(message => message.role !== 'system');
@@ -655,6 +666,7 @@ export function createSession(options: {
     unread = unread.filter(other => other !== item);
     // What waited in line joins the chat when its turn comes.
     if (item.line === undefined) item.line = line(item.shown);
+    task.from = item.line;
     update({ activity: 'Looking at the page…' });
     return compose(item.text, item.attachments, item.images, item.files, replaces ? instead : '');
   }
@@ -710,7 +722,15 @@ export function createSession(options: {
     const message: AgentMessage = { role: 'user', content: await compose(item.text, item.attachments, item.images, item.files, told[how]), timestamp: Date.now() };
     if (turn !== spell) return;
     sentAs.set(message, item);
+    heardWith.set(message, told[how]);
     if (agent) agent.steer(message); else early.push(message);
+  }
+  /** What was said during a step is heard after it: by then the page may be another one, so it is looked at again. */
+  async function freshen() {
+    for (const [message, item] of sentAs) if (message.role === 'user' && heardWith.has(message)) {
+      const content = await compose(item.text, item.attachments, item.images, item.files, heardWith.get(message)).catch(() => undefined);
+      if (content && sentAs.has(message)) { message.content = content; message.timestamp = Date.now(); }
+    }
   }
   /** Ends the job under way at the next point between two actions. */
   function finish(next?: Sent) {

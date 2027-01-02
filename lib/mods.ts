@@ -62,7 +62,10 @@ function pageRuntime(origin: string, list: Loaded[]) {
         host.dataset.anybotSection = selector;
         let old: HTMLElement | undefined, kept = ['', ''], ground: [Element, string][] = [], fixed = false, was = 0, times: number[] = [], given = false;
         const mark = (node: Element) => { const style = getComputedStyle(node); return `${style.overflowX} ${style.overflowY} ${style.position} ${(node as HTMLElement).style.height}`; };
-        const guard = new MutationObserver(() => follow());
+        // Two changes in the place of the same part hide it in turn: only what is different afterwards is news, or they would answer each other forever.
+        let seen = '';
+        const signs = () => old ? ['style', 'class', 'hidden'].map(name => old!.getAttribute(name)).join('|') : '';
+        const guard = new MutationObserver(() => { if (signs() !== seen) follow(); });
         const hide = (node: HTMLElement) => { const { style } = node;
           if (style.getPropertyValue('display') !== 'none' || style.getPropertyPriority('display') !== 'important') { kept = [style.getPropertyValue('display'), style.getPropertyPriority('display')]; style.setProperty('display', 'none', 'important'); } };
         const show = (node: HTMLElement) => { if (kept[0]) node.style.setProperty('display', kept[0], kept[1]); else node.style.removeProperty('display'); };
@@ -83,7 +86,7 @@ function pageRuntime(origin: string, list: Loaded[]) {
             ...(bound && { overflow: 'hidden', ...(style.minHeight === 'auto' && { 'min-height': '0' }) }), '--was': `${was}px` };
           const text = `all:initial!important;${Object.entries(rules).filter(([, value]) => value).map(([name, value]) => `${name}:${value}${name.startsWith('--') ? '' : '!important'}`).join(';')}`;
           if (host.dataset.rules !== text) { host.dataset.rules = text; host.style.cssText = text; host.toggleAttribute('data-bound', bound); }
-          guard.takeRecords();
+          guard.takeRecords(); seen = signs();
         };
         const release = () => { guard.disconnect(); if (old) show(old); old = undefined; };
         watch(() => {
@@ -188,6 +191,8 @@ function pageRuntime(origin: string, list: Loaded[]) {
       };
       const el = (tag: string, props: Record<string, any> = {}, ...children: any[]) => {
         const node = /^(svg|path|circle|rect|line|g|polyline|polygon)$/.test(tag) ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+        // So that a test knows its own buttons among those of the site.
+        (node as HTMLElement).dataset.anybotPart = loaded.name;
         for (const [name, value] of Object.entries(props ?? {})) {
           if (value === undefined || value === null || value === false) continue;
           if (name.startsWith('on') && typeof value === 'function') node.addEventListener(name.slice(2).toLowerCase(), safely(value));

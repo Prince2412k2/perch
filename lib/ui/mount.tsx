@@ -101,7 +101,9 @@ export function mount(surface: Surface) {
     start();
   }
 
-  const shade = followTheme((next, dark) => { theme = next; night = dark; redraw(); }, surface.theme?.watch);
+  // The card follows at once: while it faded, the new text stood on the old colour.
+  let turning: ReturnType<typeof setTimeout> | undefined;
+  const shade = followTheme((next, dark) => { theme = next; if (night !== dark) { clearTimeout(turning); turning = setTimeout(() => { turning = undefined; redraw(); }, 150); } night = dark; redraw(); }, surface.theme?.watch);
 
   const teach = (steps: LessonStep[]) => { lesson = { steps, id: (lesson?.id ?? 0) + 1 }; redraw(); };
   const home = () => { const { side = 'right', x = 20, y = 20 } = view!.panel.side ? view!.panel : {}; const from = Math.max(8, Math.min(x, innerWidth - 68)) + 30; return { x: side === 'right' ? document.documentElement.clientWidth - from : from, y: innerHeight - Math.max(8, Math.min(y, innerHeight - 68)) - 30 }; };
@@ -110,7 +112,7 @@ export function mount(surface: Surface) {
     const [, count] = useState(0);
     useEffect(() => { redraw = () => count(value => value + 1); redraw(); }, []);
     if (!view) return null;
-    return <div class="root" data-night={night ? '' : undefined}>
+    return <div class="root" data-night={night ? '' : undefined} data-turning={turning ? '' : undefined}>
       {tool === 'pick' && <Picker host={host} corner={{ side: view.panel.side ?? 'right', x: view.panel.side ? view.panel.x ?? 20 : 20, y: view.panel.side ? view.panel.y ?? 20 : 20 }} bar={bar} cancel={() => start()} preview={preview} attach={items => { attach(items); start(); }}
         save={(name, rule) => { surface.keep({ id: uid(), name, css: rule, inserts: [], path: '/', on: true, at: Date.now() }); start(); }}/>}
       {tool === 'draw' && <Drawer host={host} bar={bar} cancel={() => start()} finish={marked => void finishDrawing(marked)}/>}

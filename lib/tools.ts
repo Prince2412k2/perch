@@ -11,6 +11,7 @@ import { redact } from './input';
 import { carriesData } from './risk';
 import type { Guard } from './guard';
 import { Turned } from './steer';
+import { reaches } from './quiet';
 import { unpackCopy, type Unpack } from './unpack';
 import { addedLines, type Drawing, type Upload } from './page';
 import { kitFiles, kitTypes } from './kit';
@@ -19,7 +20,7 @@ import { acts, callSite, evaluated, fromFiles, functionsFor, hasCode, modFolder,
 import { filesNamed, slug, type Asset, type Change, type Insert, type SiteFunction, type StoredBuild } from './site';
 import { entryOf, type Builder } from './build';
 import { callOf, learnCalls, listCalls, type Call } from './shapes';
-import { meansOf, needNames, weigh, type Finding } from './possible';
+import { meansOf, needNames, ruledOut, weigh, type Finding } from './possible';
 import { described, partKinds, type Look, type Part } from './look';
 import { grabs, worse, type Ground } from './ground';
 import { criticRequest, drive, look, verdictOf, type Flow, type Verdict } from './review';
@@ -31,7 +32,7 @@ export type Trace = { steps: string[]; failed: string[]; /** The same steps, apa
   /** Where a visible change stands: `due` until it was reviewed, `revise` when the reviewer was not content. */
   review?: 'due' | 'revise' | 'done'; reviews: number; points: string; reviewing?: string;
   /** The change whose last version could not be applied. */
-  broken?: string };
+  broken?: string; /** What a check found to be impossible, for the reviewer. */ ruled?: string };
 
 const types: Record<string, string> = { txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', jpeg: 'image/jpeg', pdf: 'application/pdf', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', zip: 'application/zip' };
 const text = { type: 'string' };
@@ -312,10 +313,15 @@ export function makeTools(options: Options) {
         return say(result.text, result.failed);
       }),
     define('check_possible', 'Check what is possible', 'Holds your judgement of a bigger job against what this browser and this site really offer, before anything is built. Call it along with your first look, in the same turn; the instructions say when.',
-      object({ verdict: { type: 'string', enum: ['possible', 'partly', 'not'] }, needs: { type: 'array', items: { type: 'string', enum: needNames }, description: 'Everything the job depends on' }, works: { ...text, description: 'For partly: what will work' }, missing: { ...text, description: 'For partly and not: what will not, and why you think so' }, tested: { ...text, description: 'What you tried here that shows it, if anything' } }, ['verdict', 'needs']),
+      object({ verdict: { type: 'string', enum: ['possible', 'partly', 'not'] }, needs: { type: 'array', items: { type: 'string', enum: needNames }, description: 'Everything the job depends on' }, works: { ...text, description: 'For partly: what will work' }, missing: { ...text, description: 'For partly and not: what will not, and why you think so' }, tested: { ...text, description: 'What you tried here that shows it, if anything' }, by: { ...text, description: 'With send_or_change: the exact name of the site’s own control that does it, or the path of its request. Leave it out if you have not seen one' } }, ['verdict', 'needs']),
       async (args: Finding) => {
         const calls = args.needs?.includes('site_data') ? await origin().then(place => files?.read(place, '/api/map.json')).then(file => (JSON.parse(file?.text || '[]') as unknown[]).length).catch(() => 0) : 0;
-        return say(weigh(args, await meansOf(host, options.design), calls));
+        const means = await meansOf(host, options.design), by = args.by?.trim().toLowerCase() ?? '';
+        const found = by.length > 1 && !!args.needs?.includes('send_or_change') && (((await host.page('query', { find: by }).catch(() => [])) as { name: string }[]).some(({ name }) => name.toLowerCase().includes(by))
+          || by.includes('/') && await origin().then(place => files?.read(place, '/api/map.json')).then(file => (file?.text ?? '').toLowerCase().includes(by)).catch(() => false));
+        const no = ruledOut(args, means);
+        if (no) trace.ruled = no;
+        return say(weigh(args, means, calls, found));
       }),
     define('run_script', 'Run script', `Your first choice for anything with more than one step: does a whole job in one call, without a model round trip per step. Risky steps still ask the user by themselves. ${scriptHelp}`,
       object({ code: text, args: { type: 'object' }, purpose: { ...text, description: 'Always give this: what it does, in a few plain words for the user, as in "Comparing the two articles"' } }, ['code']),
@@ -698,8 +704,9 @@ export function makeTools(options: Options) {
       const picture = options.vision() && host.screenshot ? await look(host).catch(() => undefined) : undefined;
       signal.throwIfAborted();
       return { content: [
-        ...(known ? [] : [{ type: 'text' as const, text: `${lasting}\n${(await texts(guides)).map(file => file.text).join('\n\n')}\n\n# Types of @anybot/kit\n${kitTypes(await texts(kitFiles.map(name => `/kit/${name}`)))}\n</guides>` }]),
-        { type: 'text' as const, text: `Saved on this site: ${saved.map(part => part.text).join('')}\n\n${sources.length ? `The files of "${args.name}":\n${sources.join('\n\n')}` : `"${args.name}" is new; its files go to ${folder}/.`}\n\n${siteLook}${looks.length ? `\nLooks of your other changes here (if the user asked for a new look in one of them, follow that one):\n${looks.join('\n')}` : ''}\n\nLayout:\n${layout.slice(0, 9000)}\n\nControls:\n${controls.slice(0, 7000)}\n\nContent as Markdown, its start:\n${content.slice(0, 3000)}\n\nNext: if something about the data is still unknown, one look at it. Then write brief.md and all files in one write_file with apply, and call review in the same turn.` },
+        ...(known ? [] : [{ type: 'text' as const, own: true, text: `${lasting}\n${(await texts(guides)).map(file => file.text).join('\n\n')}\n\n# Types of @anybot/kit\n${kitTypes(await texts(kitFiles.map(name => `/kit/${name}`)))}\n</guides>` }]),
+        { type: 'text' as const, text: `Saved on this site: ${saved.map(part => part.text).join('')}\n\n${sources.length ? `The files of "${args.name}":\n${sources.join('\n\n')}` : `"${args.name}" is new; its files go to ${folder}/.`}\n\n${siteLook}${looks.length ? `\nLooks of your other changes here (if the user asked for a new look in one of them, follow that one):\n${looks.join('\n')}` : ''}\n\nLayout:\n${layout.slice(0, 9000)}\n\nControls:\n${controls.slice(0, 7000)}\n\nContent as Markdown, its start:\n${content.slice(0, 3000)}` },
+        { type: 'text' as const, own: true, text: 'Next: if something about the data is still unknown, one look at it. Then write brief.md and all files in one write_file with apply, and call review in the same turn.' },
         ...(picture ? [{ type: 'image' as const, data: picture.data, mimeType: picture.mimeType }] : []),
       ], details: {} };
     }));
@@ -719,9 +726,13 @@ export function makeTools(options: Options) {
       const keep = async (saved?: string) => hasCode(change) ? (await host.code!.run(evaluated(`const start = ${JSON.stringify(`anybot:${change.name}:`)}, mine = () => Object.keys(localStorage).filter(key => key.startsWith(start));
         ${saved === undefined ? 'return Object.fromEntries(mine().map(key => [key, localStorage.getItem(key)]));' : `const saved = ${saved}; mine().forEach(key => localStorage.removeItem(key)); Object.entries(saved).forEach(([key, value]) => localStorage.setItem(key, value));`}`)).catch(() => undefined))?.value : undefined;
       const kept = await keep();
+      const build = change.build && await sites.builds?.get(change.id);
+      const parts = build && build.sources.some(file => file.text.includes('/design/')) ? (await files.below(place, '/design')).filter(file => /\.[jt]sx?$/.test(file.path)).map(file => file.text ?? '') : [];
+      // Without its source nobody can say what it does.
+      const own = change.build && !build || reaches(change, build || undefined, parts) ? undefined : change.name;
       // Small for the whole test instead of coming and going with every picture.
       options.aside?.(true);
-      const seen = await drive({ host, driver, flows: args.flows, ground: change.ground, allowed: change.scrolls, narrow: !!args.narrow, vision: options.vision(), signal, progress: options.activity,
+      const seen = await drive({ host, driver, own, flows: args.flows, ground: change.ground, allowed: change.scrolls, narrow: !!args.narrow, vision: options.vision(), signal, progress: options.activity,
         errors: async () => { if (!hasCode(change)) return []; const reply = await host.code!.run(evaluated(status)); return (JSON.parse(reply.value ?? '[]') as { name: string; errors: string[] }[]).find(item => item.name === change.name)?.errors; } })
         .finally(async () => { options.aside?.(false); if (kept !== undefined && await origin().catch(() => '') === place) { await keep(kept); await host.reload().catch(() => {}); } });
       await host.loaded();
@@ -729,11 +740,12 @@ export function makeTools(options: Options) {
       let verdict: Verdict | undefined;
       if (options.ask) {
         options.activity('An independent reviewer looks at it…');
-        const { system, text: request } = criticRequest((await files.read(place, '/skills/ui-review.md'))?.text ?? '', options.asked?.() ?? '', brief, seen, trace.points);
+        const { system, text: request } = criticRequest((await files.read(place, '/skills/ui-review.md'))?.text ?? '', options.asked?.() ?? '', brief, seen, trace.points, trace.ruled);
         verdict = await options.ask(system, request, seen.shots.map(item => item.shot), signal).then(verdictOf, error => { signal.throwIfAborted(); return { ship: !seen.faults, text: `The reviewer could not be reached (${(error as Error).message}). Judge the pictures yourself with /skills/ui-review.md.` }; });
       }
       const ship = !seen.faults && verdict?.ship !== false;
       trace.reviews++;
+      trace.reviewing = change.name;
       trace.review = ship ? 'done' : 'revise';
       trace.points = ship ? '' : verdict?.text ?? '';
       const next = ship ? 'It passed. Look at the pictures yourself before you tell the user.' : trace.reviews >= 4 ? 'This was the last round. Fix what is broken, and tell the user honestly what is still weak.' : 'Not done yet. Fix the causes in the components, apply, and review again.';

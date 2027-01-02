@@ -281,6 +281,7 @@ textarea::placeholder { color: var(--dim); opacity: 1; white-space: nowrap; over
 .parts, .foot { opacity: 0; transition: opacity .1s; }
 .folds.in > :is(.parts, .foot) { opacity: 1; transition: opacity .16s .06s; }
 /* By keyboard it is simply there. */
+.root[data-turning] .shell::before { transition: none !important; }
 .at-once, .at-once::before, .at-once * { transition-duration: 0s !important; transition-delay: 0s !important; animation-duration: 0s !important; }
 .parts:focus-visible { outline: none; }
 .parts h3 { font-size: 12px; line-height: 16px; font-weight: 400; margin-bottom: 4px; color: var(--dim); }

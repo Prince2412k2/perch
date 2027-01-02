@@ -50,6 +50,7 @@ Removed: what no longer shows, and where to find it when needed
 Look: the site's own (or new: base, ink, accent, font, sizes, density, edges)
 States: loading, empty, error, long text, many items
 Must work: the actions to test
+Not possible: what the check ruled out, if anything
 ```
 
 When the user dislikes a result, do not adjust shades. Something in the layout or the system is wrong: say what, change the brief, and rebuild the parts it affects. Delete the old styles; never stack new ones on top.

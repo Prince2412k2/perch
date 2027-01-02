@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
-import { facing, limits, meansOf, wall, weigh, type Means } from './possible';
+import { facing, limits, meansOf, ruledOut, wall, weigh, type Means } from './possible';
 
 const chrome: Means = { code: 'yes', input: true, tabs: true, downloads: true, design: true }, safari: Means = { code: 'no', input: false, tabs: true, downloads: false, design: false };
 it('a job that can be done goes on without a word, hard ones too', () => {
-  for (const needs of [['code', 'site_data', 'many_pages'], ['code', 'send_or_change', 'files'], []]) expect(weigh({ verdict: 'possible', needs }, chrome, 3)).toMatch(/Go on\. Do not mention this check\.$/);
+  for (const needs of [['code', 'site_data', 'many_pages'], ['code', 'send_or_change', 'files'], []]) expect(weigh({ verdict: 'possible', needs, by: 'Move to' }, chrome, 3, true)).toMatch(/Go on\. Do not mention this check\.$/);
   expect(weigh({ verdict: 'possible', needs: ['code'] }, { ...chrome, code: 'switch' }, 0)).toMatch(/Go on/);
 });
 it('a no that the facts do not carry is sent back for a test', () => {
@@ -16,6 +16,17 @@ it('what this browser or any browser cannot do stands', () => {
   expect(weigh({ verdict: 'not', needs: ['always_on'] }, chrome, 0)).toMatch(/always_on: NO[\s\S]*nearest thing that works/);
   expect(weigh({ verdict: 'possible', needs: ['code'] }, safari, 0)).toMatch(/Not all of it/);
   expect(weigh({ verdict: 'partly', needs: ['code', 'server'], works: 'a list in this browser' }, chrome, 0)).toContain('what works (a list in this browser)');
+});
+it('changing something on the site needs a control or request that was really seen', () => {
+  const job = { verdict: 'possible' as const, needs: ['code', 'send_or_change'] };
+  for (const by of [undefined, 'Move to floor']) { const said = weigh({ ...job, by }, chrome, 3); expect(said).toMatch(/NOT SEEN/); expect(said).toMatch(/Not settled yet/); expect(said).not.toMatch(/Go on\./); }
+  expect(weigh({ ...job, by: 'Move to floor' }, chrome, 3, true)).toMatch(/“Move to floor” is there[\s\S]*Go on\./);
+});
+it('the reviewer takes only a no that facts or a test carry', () => {
+  expect(ruledOut({ verdict: 'partly', needs: ['code', 'other_people'], missing: 'marks on the phone' }, chrome)).toBe('marks on the phone');
+  expect(ruledOut({ verdict: 'partly', needs: ['code'], missing: 'looks hard' }, chrome)).toBe('');
+  expect(ruledOut({ verdict: 'partly', needs: ['code'], missing: 'no such data', tested: 'looked' }, chrome)).toBe('no such data');
+  expect(ruledOut({ verdict: 'possible', needs: ['server'], missing: 'x' }, chrome)).toBe('');
 });
 it('names that are not needs are left out, whatever they are', () => { expect(weigh({ verdict: 'possible', needs: ['toString', 'x'] }, chrome, 0)).toBe('Go on. Do not mention this check.'); });
 it('the instructions say what this very browser can do', async () => {

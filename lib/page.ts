@@ -14,7 +14,7 @@ export type Step = {
 };
 export type Target = {
   ref: string; name: string; kind: string; form: string; editable: boolean; secret: boolean;
-  x: number; y: number; hittable: boolean; newTab?: string; /** What lies over it, if it cannot be reached. */ cover?: string;
+  x: number; y: number; hittable: boolean; newTab?: string; /** The change of ours that it is part of. */ own?: string; /** What lies over it, if it cannot be reached. */ cover?: string;
 };
 /** A file in base64. */
 export type Upload = { name: string; type: string; data: string };
@@ -148,7 +148,10 @@ export function createPage(own: () => Element | undefined, framed = false, board
     standing = new Set(loaders());
   };
 
+  /** What was part of the site before it got into something of ours: pressing it there is still pressing the site. */
+  const theirs = new WeakSet<Node>();
   new MutationObserver(records => {
+    for (const record of records) if (record.removedNodes.length && !(record.target as Element).closest?.('[data-anybot-ui],[data-anybot-part]')) for (const node of record.removedNodes) if (!(node as Element).matches?.('[data-anybot-ui],[data-anybot-part]')) theirs.add(node);
     if (!records.some(record => record.target !== own())) return;
     lastMutation = Date.now();
     if (lastMutation - (beats.at(-1) ?? 0) >= 100) beats = [...beats.slice(-11), lastMutation];
@@ -225,6 +228,16 @@ export function createPage(own: () => Element | undefined, framed = false, board
     return prefix + id;
   }
 
+  /** The name of the change that made this control. Nothing for a control of the site, wherever it was put, or a link that leads away. */
+  function ownerOf(el: Element): string | undefined {
+    const link = el.closest('a[href]');
+    if (link && !/^#/.test(link.getAttribute('href')!)) return;
+    for (let node: Node | null = el; node; node = node.parentNode ?? (node as ShadowRoot).host ?? null) {
+      if (theirs.has(node)) return;
+      const name = node instanceof HTMLElement || node instanceof SVGElement ? node.dataset.anybotUi ?? node.dataset.anybotPart : undefined;
+      if (name) return name;
+    }
+  }
   function lineOf(el: HTMLElement) {
     const name = clip(nameOf(el), 90);
     let line = `${refOf(el)} ${kindOf(el)} "${name}"`;
@@ -270,6 +283,8 @@ export function createPage(own: () => Element | undefined, framed = false, board
     return [document.body?.innerText ?? '', ...ours].join('\n').split('\n').map(squash).filter(Boolean);
   };
   /** Whether a person could find this text here, scrolling allowed. A page lying under one of our views does not count, though it is still in the document. */
+  /** A control that says it without showing it, as an icon button does. */
+  const seesName = (wanted: string) => controls().some(el => nameOf(el).toLowerCase().includes(wanted));
   const seesText = (wanted: string) => {
     const has = (text: string | undefined) => squash(text).toLowerCase().includes(wanted);
     const hosts = Array.from(document.querySelectorAll<HTMLElement>('[data-anybot-ui]')).filter(host => host.getClientRects().length);
@@ -481,7 +496,7 @@ export function createPage(own: () => Element | undefined, framed = false, board
     }
     if (!el) return { error: `Nothing is at ${name}.` };
     mark();
-    return { ref: refOf(el), name: clip(nameOf(el), 120), kind: kindOf(el), form: formText(el), x, y, hittable: document.visibilityState === 'visible' };
+    return { ref: refOf(el), name: clip(nameOf(el), 120), kind: kindOf(el), form: formText(el), own: ownerOf(el), x, y, hittable: document.visibilityState === 'visible' };
   }
 
   /** Scripted pointer movement, for browsers without real input. */
@@ -514,7 +529,7 @@ export function createPage(own: () => Element | undefined, framed = false, board
     const link = el.closest<HTMLAnchorElement>('a[href]');
     const blank = !!link && /^https?:/.test(link.href) && !!link.target && !/^_(self|top|parent)$/i.test(link.target);
     return {
-      ref: refOf(el), name: clip(nameOf(el), 120), kind: kindOf(el), form: formText(el),
+      ref: refOf(el), name: clip(nameOf(el), 120), kind: kindOf(el), form: formText(el), own: ownerOf(el),
       editable: el.matches(field), secret: el.matches(secretField), x, y,
       hittable: document.visibilityState === 'visible' && reached,
       ...(!reached && top && top !== own() && { cover: clip(nameOf(top as HTMLElement), 60) || top.localName }),
@@ -607,9 +622,9 @@ export function createPage(own: () => Element | undefined, framed = false, board
     mark();
     let el = document.activeElement as HTMLElement | null;
     while (el && shadow(el)?.activeElement) el = shadow(el)!.activeElement as HTMLElement;
-    if (el?.localName === 'iframe') return { name: '', kind: 'frame', form: '', editable: false, multiline: false };
-    if (!el || el === document.body || el === own()) return { name: '', kind: 'page', form: '', editable: false, multiline: false };
-    return { name: clip(nameOf(el), 80), kind: kindOf(el), form: formText(el), editable: el.matches(field),
+    if (el?.localName === 'iframe') return { name: '', kind: 'frame', form: '', own: undefined, editable: false, multiline: false };
+    if (!el || el === document.body || el === own()) return { name: '', kind: 'page', form: '', own: undefined, editable: false, multiline: false };
+    return { name: clip(nameOf(el), 80), kind: kindOf(el), form: formText(el), own: ownerOf(el), editable: el.matches(field),
       multiline: el instanceof HTMLTextAreaElement || el.isContentEditable };
   }
 
@@ -657,7 +672,7 @@ export function createPage(own: () => Element | undefined, framed = false, board
     const deadline = Date.now() + 10000;
     const text = squash(wanted).toLowerCase();
     while (Date.now() < deadline) {
-      if (seesText(text) !== !!gone) return {};
+      if (seesText(text) !== !!gone || !gone && seesName(text)) return {};
       await sleep(150);
     }
     return { error: `"${wanted}" ${gone ? 'was still there after' : 'did not appear within'} 10 seconds.` };
@@ -870,10 +885,10 @@ export function createPage(own: () => Element | undefined, framed = false, board
     return { missing };
   }
 
-  const { audit, shows } = createAudit({ own, shadow, topAt, controls, nameOf, visible, inView, seesText });
-  const { ground, locks, reach } = createGround({ own });
+  const { audit, shows } = createAudit({ own, shadow, topAt, controls, nameOf, visible, inView, seesText, seesName });
+  const { ground, locks, reach, turns } = createGround({ own });
   const { look } = createLook({ own });
-  const commands = { audit, shows, look, ground, locks, reach, veil, frame, pictured, chooser, attach, save, travel, labels, glance, call, listen, locateFrame, aim, pointer, read, query, changes, target, click, set, valueOf, focus, press, settle, wait, scroll, inspect, matches, layout, sources, draw };
+  const commands = { audit, shows, look, ground, locks, reach, turns, veil, frame, pictured, chooser, attach, save, travel, labels, glance, call, listen, locateFrame, aim, pointer, read, query, changes, target, click, set, valueOf, focus, press, settle, wait, scroll, inspect, matches, layout, sources, draw };
   return {
     commands,
     run: async (name: string, arg: any) => {
