@@ -112,7 +112,20 @@ async function library(req, res) {
   res.end(body ? `/* esm.sh - ${path.slice(1)} */\n${body}` : 'not found');
 }
 
+/** OpenAI's side of signing in with a code. */
+export const openai = { approved: false, asked: 0, given: 0 };
+async function signIn(req, res) {
+  const url = new URL(req.url, 'https://x'), json = (body, status = 200) => { res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(body)); };
+  for await (const _ of req);
+  if (url.pathname === '/codex/device') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(html('OpenAI', '<h1>Enter your code</h1>')); }
+  if (url.pathname.endsWith('/usercode')) return json({ device_auth_id: 'device-id-secret', user_code: 'ABCD-12345', interval: 5 });
+  if (url.pathname.endsWith('/deviceauth/token')) { openai.asked++; return openai.approved ? json({ authorization_code: 'a', code_verifier: 'b' }) : json({}, 403); }
+  if (url.pathname === '/oauth/token') { openai.given++; return json({ access_token: 'token-secret', refresh_token: 'refresh-secret', expires_in: 3600 }); }
+  json({}, 404);
+}
+
 async function answer(req, res) {
+  if (req.headers.host?.startsWith('auth.openai.com')) return signIn(req, res);
   if (req.headers.host?.startsWith('esm.sh')) return library(req, res);
   const url = new URL(req.url, 'https://x');
   if (url.pathname.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'test/model', name: 'Test', context_length: 200000, supported_parameters: ['tools'], architecture: { input_modalities: ['text', 'image'] } }, { id: 'test/other', name: 'Tester: Other One', context_length: 200000, supported_parameters: ['tools'] }, ...['Sol', 'Astra', 'Terra', 'Luna', 'Nova', 'Vega', 'Lyra'].map(name => ({ id: `test/${name.toLowerCase()}`, name: `GPT-6.2 ${name}`, context_length: 200000, supported_parameters: ['tools'] }))] }));
@@ -157,7 +170,7 @@ export async function launch() {
   }));
   if (process.env.STANDIN) {
     const { launchStandin } = await import('./standin.mjs');
-    const made = await launchStandin(`MAP openrouter.ai:443 127.0.0.1:${api.address().port}, MAP *.test:80 127.0.0.1:${web.address().port}, MAP esm.sh:443 127.0.0.1:${api.address().port}, EXCLUDE 127.0.0.1`, resolve('.output/chrome-mv3'));
+    const made = await launchStandin(`MAP openrouter.ai:443 127.0.0.1:${api.address().port}, MAP auth.openai.com:443 127.0.0.1:${api.address().port}, MAP *.test:80 127.0.0.1:${web.address().port}, MAP esm.sh:443 127.0.0.1:${api.address().port}, EXCLUDE 127.0.0.1`, resolve('.output/chrome-mv3'));
     return { ...made, connect: connected(made.worker), async close() { await made.close(); web.close(); api.close(); rmSync(dir, { recursive: true, force: true }); } };
   }
   const context = await chromium.launchPersistentContext(join(dir, 'profile'), {
@@ -165,7 +178,7 @@ export async function launch() {
     // Playwright switches the back/forward cache off; people have it on.
     ignoreDefaultArgs: ['--disable-extensions', '--disable-back-forward-cache'],
     args: ['--enable-unsafe-extension-debugging', '--ignore-certificate-errors',
-      `--host-resolver-rules=MAP openrouter.ai:443 127.0.0.1:${api.address().port}, MAP *.test:80 127.0.0.1:${web.address().port}, ${process.env.REAL ? "" : `MAP esm.sh:443 127.0.0.1:${api.address().port}, MAP * ~NOTFOUND, `}EXCLUDE 127.0.0.1`,
+      `--host-resolver-rules=MAP openrouter.ai:443 127.0.0.1:${api.address().port}, MAP auth.openai.com:443 127.0.0.1:${api.address().port}, MAP *.test:80 127.0.0.1:${web.address().port}, ${process.env.REAL ? "" : `MAP esm.sh:443 127.0.0.1:${api.address().port}, MAP * ~NOTFOUND, `}EXCLUDE 127.0.0.1`,
       '--unsafely-treat-insecure-origin-as-secure=http://owner.test'],
   });
   const root = await context.browser().newBrowserCDPSession();

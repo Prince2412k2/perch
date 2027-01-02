@@ -1,5 +1,6 @@
 // The menu: what was changed on this site and how to go back, what Perch knows, and what it can use.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { nextTheme, type Theme } from '../theme';
 import { functionsIn, type Site, type SiteCommand } from './App';
 import { paused } from '../site';
 import { stepsOf } from '../mods';
@@ -21,6 +22,7 @@ const guides: Record<string, [string, string]> = {
   'ui-review': ['Check its own work', 'Tries a change out like a person before calling it done'],
 };
 const uses: Record<string, [string, string]> = {
+  check_possible: ['Check what’s possible', 'Before bigger jobs'],
   read: ['Read', 'Text, tables and controls of the page'], act: ['Click and type', 'One step at a time'], run_script: ['Do many steps at once', 'Also across several pages and sites'],
   inspect: ['Look closely', 'How one part of the page is made'], customize: ['Change the site', 'Saved, and back on every visit'], save_tool: ['Make a tool', 'From steps it does again and again'],
   clone_site: ['Copy the site’s code', 'To learn how it works'], shell: ['Search files', 'The site’s code, your files and its notes'], write_file: ['Write files', 'The code of its changes, and notes'], edit_file: ['Edit files', 'Small fixes to them'],
@@ -28,7 +30,9 @@ const uses: Record<string, [string, string]> = {
   draw: ['Draw and explain', 'Right on the page, step by step'], save_file: ['Save a file', 'To your downloads'], tabs: ['Use tabs', 'Opens, reads and closes them'], screenshot: ['Look at the page', 'The chat itself is left out'], start_design: ['Study the page', 'Before a new design'], review: ['Try a change out', 'With a real mouse and keyboard'],
 };
 
-export function Menu({ site, tab, tint, leaving, busy, width, height, send, open }: { site: Site; tab: Tab; /** The colour of the card, which is the folder at the back. */ tint: Tint; /** On its way back to the chat. */ leaving: boolean; busy: boolean; width: number; height: number; send(command: SiteCommand): void; open(tab: Tab): void }) {
+const shades: Record<Theme, string> = { auto: 'Light or dark, like the system', light: 'Always light', dark: 'Always dark' };
+
+export function Menu({ site, tab, tint, leaving, busy, width, height, send, open, theme, setTheme }: { theme?: Theme; setTheme?(next: Theme): void; site: Site; tab: Tab; /** The colour of the card, which is the folder at the back. */ tint: Tint; /** On its way back to the chat. */ leaving: boolean; busy: boolean; width: number; height: number; send(command: SiteCommand): void; open(tab: Tab): void }) {
   const [up, rising] = useState(false), all = useRef<HTMLDivElement>(null), settled = useRef(false);
   // Measured first, so that it starts from below; turned around halfway it goes on from where it is.
   useLayoutEffect(() => { void all.current!.offsetHeight; rising(!leaving); settled.current = false; if (leaving) return; const timer = setTimeout(() => { settled.current = true; }, 400); return () => clearTimeout(timer); }, [leaving]);
@@ -65,10 +69,11 @@ export function Menu({ site, tab, tint, leaving, busy, width, height, send, open
           {made.map(item => <Entry key={item.name} name={item.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} about={item.pipeline ? `${item.description} Steps: ${stepsOf(item.code).join(', then ')}` : item.description}/>)}</section>
         {!!site.abilities?.length && <section><h3>Always there</h3>{site.abilities.map(tool => <Entry key={tool.name} name={uses[tool.name]?.[0] ?? tool.label} about={uses[tool.name]?.[1]}/>)}</section>}</>}
     </div>
-    {tab === 'history' && !!site.changes.length && <div class="foot"><details class="now"><summary><span>{off ? 'Changes are hidden' : `${site.changes.filter(change => change.on).length} of ${site.changes.length} ${site.changes.length === 1 ? 'change' : 'changes'} on`}</span><Icon name="next"/></summary>
+    {(theme || tab === 'history' && !!site.changes.length) && <div class="foot">{tab === 'history' && !!site.changes.length && <details class="now"><summary><span>{off ? 'Changes are hidden' : `${site.changes.filter(change => change.on).length} of ${site.changes.length} ${site.changes.length === 1 ? 'change' : 'changes'} on`}</span><Icon name="next"/></summary>
       <div>{site.changes.map(change => <div class="item" key={change.id}>
         <label><input type="checkbox" role="switch" disabled={off || busy} checked={change.on} onChange={() => send({ type: 'toggle-change', id: change.id })}/><span>{change.name}{(change.js || change.build || !!change.functions?.length) && <small>Runs code{change.build?.libraries.length ? ` with ${change.build.libraries.map(item => item.name).join(', ')}` : ''}{change.functions?.length ? `, adds ${change.functions.map(item => item.name).join(', ')}` : ''}</small>}</span></label>
-        <IconButton name="close" class="small" label={`Delete ${change.name}`} disabled={busy} onClick={() => send({ type: 'remove-change', id: change.id })}/></div>)}</div></details>
-      <IconButton name={off ? 'hidden' : 'eye'} label={off ? 'Show my changes' : 'Show original site'} aria-pressed={!off} onClick={() => send({ type: 'toggle-all', id: '' })}/></div>}
+        <IconButton name="close" class="small" label={`Delete ${change.name}`} disabled={busy} onClick={() => send({ type: 'remove-change', id: change.id })}/></div>)}</div></details>}
+      <div class="kit">{tab === 'history' && !!site.changes.length && <IconButton name={off ? 'hidden' : 'eye'} label={off ? 'Show my changes' : 'Show original site'} aria-pressed={!off} onClick={() => send({ type: 'toggle-all', id: '' })}/>}
+        {theme && <IconButton name={theme} label={shades[theme]} onClick={() => setTheme!(nextTheme(theme))}/>}</div></div>}
   </div>;
 }

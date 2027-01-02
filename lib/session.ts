@@ -12,6 +12,7 @@ import { memoryFor, notes, type Habit } from './learn';
 import type { Unpack } from './unpack';
 import { modelFor, labelFor, streamWith, type Access, stalled } from './model';
 import type { Picked } from './page';
+import { facing, limits, meansOf, wall } from './possible';
 import { feelingFor, type Feeling } from './feelings';
 import { redact } from './input';
 import { uid } from './kv';
@@ -107,6 +108,7 @@ export function toolTitle(name: string, args: any, called: (ref: string) => { ki
     case 'read': return args?.find ? `Looking for ${quoted(args.find)}` : args?.what === 'layout' ? 'Looking at how the page is laid out' : `Reading ${page}`;
     case 'run_script': return purpose('Working through several steps');
     case 'run_code': return purpose('Trying something on the page');
+    case 'check_possible': return 'Checking what’s possible';
     case 'console': return 'Checking for errors';
     case 'network': return args?.action === 'reply' ? 'Reading what the site sent' : 'Watching what the site loads';
     case 'inspect': return `Looking closely at ${/^[\w\s“”-]+$/.test(String(args?.target ?? '')) ? quoted(args.target) : 'a part of the page'}`;
@@ -190,6 +192,8 @@ export function createSession(options: {
   } } });
   const memory = memoryFor(store);
   const key = `session:${options.id}`;
+  /** Tells a provider which requests belong together. It says nothing about the site. */
+  let thread = uid();
   let view: View = { lines: [], status: 'idle', activity: '', partial: '', draft: '', attachments: [], images: [], panel: { open: false }, mode: 'risky', consent: false };
   let messages: AgentMessage[] = [];
   let agent: Agent | undefined;
@@ -329,7 +333,7 @@ export function createSession(options: {
     let stuck = false, noting: (() => Promise<unknown>) | undefined;
     let outcome = 'ok' as 'ok' | 'failed' | 'stopped';
     try {
-      const model = await modelFor(active);
+      const model = await modelFor(active), means = await meansOf(options.host, options.design);
       let asked = Date.now();
       const stream = streamWith(async () => {
         const current = await options.access();
@@ -358,6 +362,8 @@ export function createSession(options: {
       const loadout = async () => [...tools.base, ...await tools.siteTools()];
       const limit = Math.min(model.contextWindow * 0.6, 150000);
       const failures = new Map<string, number>();
+      /** What stood in the way, by tool, until that tool gets through again. */
+      const walls = new Map<string, Map<string, number>>();
       /** Set once the task turns out to be design work, which deserves more thought. */
       let careful = false;
       // Most steps are clicks and reads, where long thinking only adds seconds. More is allowed once things go wrong,
@@ -367,10 +373,10 @@ export function createSession(options: {
       const current = agent = new Agent({
         initialState: {
           model, thinkingLevel: model.reasoning ? 'low' : 'off', tools: await loadout(),
-          systemPrompt: instructions + (options.design ? `\n\n${designing}` : '') + (options.extra ? `\n\nAbout this site, from its owner:\n${options.extra}` : ''),
+          systemPrompt: `${instructions}\n\n${limits(means)}` + (options.design ? `\n\n${designing}` : '') + (options.extra ? `\n\nAbout this site, from its owner:\n${options.extra}` : ''),
           messages: repair(messages, interrupted),
         },
-        streamFn: stream, toolExecution: 'sequential', steeringMode: 'all', sessionId: options.id,
+        streamFn: stream, toolExecution: 'sequential', steeringMode: 'all', sessionId: thread,
         identity: { attribution: null, client: 'any-bot' } as any,
         transformContext: async list => trimOld(list).map(message => message.role !== 'toolResult' ? message
           : { ...message, content: message.content.map(part => part.type === 'text' ? { ...part, text: framed(message.toolName, part.text) } : part) }),
@@ -396,8 +402,12 @@ export function createSession(options: {
           if (isError) stumbles++;
           const count = isError ? (failures.get(call) ?? 0) + 1 : 0;
           failures.set(call, count);
-          if (count < 3) return;
-          return { content: [...result.content, { type: 'text', text: `This exact call has failed ${count} times. Change the approach, or tell the user what is blocking you.` }] };
+          if (!isError) { walls.delete(toolCall.name); return; }
+          // Called off by the user is no obstacle.
+          const met = walls.get(toolCall.name) ?? new Map<string, number>(), what = wall(result.content.map(part => part.type === 'text' ? part.text : '').join('\n')), times = course.signal.aborted || trace.declined ? 0 : (met.get(what) ?? 0) + 1;
+          walls.set(toolCall.name, met.set(what, times));
+          const text = facing(Math.max(times, count >= 3 ? count : 0));
+          return text ? { content: [...result.content, { type: 'text', text }] } : undefined;
         },
       });
 
@@ -783,6 +793,7 @@ export function createSession(options: {
         case 'decide': if (command.id === view.approval?.id) settle?.(command.choice); return;
         case 'clear':
           spell++;
+          thread = uid();
           waiting = []; unread = []; early = []; aftermath = []; ending = undefined; judging = undefined; busy = false;
           clearTimeout(patience); sentAs.clear();
           agent?.abort();

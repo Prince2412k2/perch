@@ -19,6 +19,7 @@ import { acts, callSite, evaluated, fromFiles, functionsFor, hasCode, modFolder,
 import { filesNamed, slug, type Asset, type Change, type Insert, type SiteFunction, type StoredBuild } from './site';
 import { entryOf, type Builder } from './build';
 import { callOf, learnCalls, listCalls, type Call } from './shapes';
+import { meansOf, needNames, weigh, type Finding } from './possible';
 import { described, partKinds, type Look, type Part } from './look';
 import { grabs, worse, type Ground } from './ground';
 import { criticRequest, drive, look, verdictOf, type Flow, type Verdict } from './review';
@@ -309,6 +310,12 @@ export function makeTools(options: Options) {
         }
         if (result.declined) trace.declined = true;
         return say(result.text, result.failed);
+      }),
+    define('check_possible', 'Check what is possible', 'Holds your judgement of a bigger job against what this browser and this site really offer, before anything is built. Call it along with your first look, in the same turn; the instructions say when.',
+      object({ verdict: { type: 'string', enum: ['possible', 'partly', 'not'] }, needs: { type: 'array', items: { type: 'string', enum: needNames }, description: 'Everything the job depends on' }, works: { ...text, description: 'For partly: what will work' }, missing: { ...text, description: 'For partly and not: what will not, and why you think so' }, tested: { ...text, description: 'What you tried here that shows it, if anything' } }, ['verdict', 'needs']),
+      async (args: Finding) => {
+        const calls = args.needs?.includes('site_data') ? await origin().then(place => files?.read(place, '/api/map.json')).then(file => (JSON.parse(file?.text || '[]') as unknown[]).length).catch(() => 0) : 0;
+        return say(weigh(args, await meansOf(host, options.design), calls));
       }),
     define('run_script', 'Run script', `Your first choice for anything with more than one step: does a whole job in one call, without a model round trip per step. Risky steps still ask the user by themselves. ${scriptHelp}`,
       object({ code: text, args: { type: 'object' }, purpose: { ...text, description: 'Always give this: what it does, in a few plain words for the user, as in "Comparing the two articles"' } }, ['code']),

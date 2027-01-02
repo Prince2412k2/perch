@@ -13,6 +13,7 @@ import { clamp, Icon, IconButton, reduced, type IconName } from './art';
 import { beats } from './beats';
 import { createFace, type Mood } from './face';
 import { ball, createBody, createThrow, least, typeScale, usual, type Body, type Kind } from './motion';
+import type { Theme } from '../theme';
 import { filesIn, readFile, Thumb } from './pictures';
 import { tintOf } from './tint';
 import { Steps, Talk, Thinking, turns } from './talk';
@@ -29,6 +30,8 @@ export type Mode = { hint: string; buttons: { icon?: IconName; pen?: string; lab
 export type Props = {
   view: View; site?: Site; surface: 'overlay' | 'panel'; name?: string; models?: ModelChoice[];
   send(command: UiCommand): void; connect(): void; start(tool: PageTool): void; canDraw?: boolean; mode?: Mode; hidden?: boolean; /** Out on the page, explaining something. */ away?: boolean;
+  /** Set while nobody answers: tries again at once. */ retry?(): void;
+  theme?: Theme; setTheme?(next: Theme): void;
   /** Tells the eyes where on the page something is being done. */
   watch?(look: (x: number, y: number) => void): void;
 };
@@ -97,7 +100,7 @@ function useRoom() {
   return room;
 }
 
-export function App({ view, site, surface, name = brand, models, send, start, connect, canDraw, mode, hidden, away, watch }: Props) {
+export function App({ view, site, surface, name = brand, models, send, start, connect, canDraw, mode, hidden, away, watch, retry, theme, setTheme }: Props) {
   const [draft, edit] = useState(view.draft);
   const [menu, setMenu] = useState<'model' | 'mode'>();
   const [moving, move] = useState<Panel>();
@@ -255,7 +258,9 @@ export function App({ view, site, surface, name = brand, models, send, start, co
     face.look(((line.length * 8) % wide) / wide * 1.8 - 0.9, 0.85, 3);
     feel('listen', 2600);
   }
-  const gate = !view.account ? { title: 'Connect a model', text: `${name} runs in your browser and uses your own model account.`, yes: 'Connect', run: connect }
+  // Without a single word from the background nothing is known yet, not even whether a model is connected.
+  const gate = retry && !view.account ? { title: `Waking ${name} up`, text: 'The browser put me to sleep. I keep trying. If this stays, reload the page.', yes: 'Try now', run: retry }
+    : !view.account ? { title: 'Connect a model', text: `${name} runs in your browser and uses your own model account.`, yes: 'Connect', run: connect }
     : !view.consent ? { title: `Let ${name} use your pages?`, text: `When you ask for something, it reads and operates the page you are on, and other sites the task needs. What it reads goes to ${view.account.provider || 'the model'}. Nothing is sent until you ask.`, yes: 'Allow', run: () => { patch({ consent: true }); feel('happy', 2000); } } : undefined;
   /** Whether the user holds something over the chat. */
   const [held, hold] = useState(false);
@@ -423,6 +428,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
             <div class="ask"><button type="button" class="all" onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'task' })}>Allow all in this task</button>
               <span {...mind('sad')}><IconButton name="close" class="no" label="Not now" onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'no' })}/></span>
               <span {...mind('happy')}><IconButton name="check" class="yes" label="Allow" onClick={() => send({ type: 'decide', id: view.approval!.id, choice: 'once' })}/></span></div></div></aside>}
+          {retry && <p class="row aside" role="status">Reconnecting…</p>}
           {view.status === 'paused' && <p class="row aside">I stopped before this was finished.</p>}
         </>}
       </div></main>
@@ -469,7 +475,7 @@ export function App({ view, site, surface, name = brand, models, send, start, co
         </>}
       </div>
       {held && <div class="drop"><Icon name="notes"/></div>}
-      {page && site && <Menu site={site} tab={page} leaving={!tab} tint={tintOf({ mood, busy, needs: false, points: false })} busy={busy} width={overlay ? size.w : room.width} height={overlay ? size.h : room.height} send={send} open={next => setTab(next)}/>}
+      {page && site && <Menu site={site} tab={page} leaving={!tab} tint={tintOf({ mood, busy, needs: false, points: false })} busy={busy} width={overlay ? size.w : room.width} height={overlay ? size.h : room.height} send={send} open={next => setTab(next)} theme={theme} setTheme={setTheme}/>}
     </>}</section>
     {mode && <div class="toolbar"><span role="status">{mode.hint}</span><div class="toolbar-kit">
       {mode.buttons.map(item => item.pen ? <button type="button" key={item.label} class="pen" style={{ '--pen': item.pen }} aria-label={item.label} aria-pressed={!!item.on} onClick={item.run}/>

@@ -6,7 +6,10 @@ import { checkAddress, codexModels, defaults, firstModel, modelChoices, modelNam
 import '../../lib/providers';
 import { changeModel, getConnection, saveSettings } from '../../lib/settings';
 import { logDiagnostic } from '../../lib/diagnostics';
+import { paintPage } from '../../lib/theme';
 import './style.css';
+
+paintPage();
 
 const page = new URLSearchParams(location.search).has('page');
 const finish = () => { if (!page) return window.close(); void browser.tabs.getCurrent().then(tab => { if (tab?.id) void browser.tabs.remove(tab.id); }); };

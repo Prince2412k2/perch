@@ -1,93 +1,57 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { startDevice, pollDevice, verification } from '../../lib/device';
 import { brand } from '../../lib/brand';
 import { Mark } from '../../lib/mark';
 import { defaults } from '../../lib/model';
-import { saveSettings } from '../../lib/settings';
-import { logDiagnostic } from '../../lib/diagnostics';
+import type { SignIn } from '../../lib/signin';
+import { paintPage } from '../../lib/theme';
 import '../popup/style.css';
 import './style.css';
 
-const params = new URLSearchParams(location.search);
-const model = params.get('model') || defaults.codex;
-
-function delay(ms: number, signal: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    signal.throwIfAborted();
-    function cancel() { clearTimeout(timer); reject(signal.reason); }
-    const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, ms);
-    signal.addEventListener('abort', cancel, { once: true });
-  });
-}
+paintPage();
+const given = new URLSearchParams(location.search).get('model'), model = given || defaults.codex;
+/** The background does the work and the waiting. This page can be left, closed and opened again. */
+const ask = (what: string, more: object = {}) => browser.runtime.sendMessage({ type: 'codex', do: what, ...more }) as Promise<SignIn | undefined>;
+const close = () => void browser.tabs.getCurrent().then(tab => tab?.id ? browser.tabs.remove(tab.id) : window.close()).catch(() => window.close());
 
 function Connect() {
-  const [code, setCode] = useState('');
-  const [status, setStatus] = useState('');
-  const [running, setRunning] = useState(false);
-  const [done, setDone] = useState(false);
-
-  function authorize() {
-    void logDiagnostic('auth.started', { provider: 'codex' });
-    setRunning(true);
-    setStatus('Requesting a device code…');
-    setAllowed(true);
-  }
-
-  const [allowed, setAllowed] = useState(false);
+  const [now, tell] = useState<SignIn>();
+  const [busy, wait] = useState(false), [hint, say] = useState('');
+  useEffect(() => { void ask('here', given ? { model: given } : {}).then(view => tell(view ?? { state: 'none' }), () => tell({ state: 'none' })); }, []);
+  const state = now?.state;
   useEffect(() => {
-    if (!allowed) return;
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300000)]);
-    const started = performance.now();
-    void (async () => {
-      try {
-        const device = await startDevice(signal);
-        void logDiagnostic('auth.device_ready', { provider: 'codex', outcome: 'ok' });
-        setCode(device.code);
-        setStatus('Waiting for approval from OpenAI…');
-        while (!signal.aborted) {
-          await delay(device.interval, signal);
-          const settings = await pollDevice(device, model, signal);
-          if (!settings) continue;
-          await saveSettings(settings);
-          await logDiagnostic('auth.finished', { provider: 'codex', outcome: 'ok', ms: performance.now() - started });
-          setDone(true); setCode('');
-          setStatus('Codex is connected. The chat is ready on every site.');
-          return;
-        }
-      } catch (error) {
-        void logDiagnostic('auth.finished', { provider: 'codex', outcome: controller.signal.aborted ? 'stopped'
-          : signal.aborted ? 'timeout' : 'failed', ms: performance.now() - started });
-        if (controller.signal.aborted) return;
-        setCode('');
-        setStatus(signal.aborted ? 'The device code expired. Reopen settings to try again.'
-          : error instanceof TypeError ? 'Could not reach OpenAI. Check your connection and try again.'
-          : (error as Error).message);
-        setAllowed(false);
-        setRunning(false);
-      }
-    })();
-    return () => controller.abort();
-  }, [allowed]);
-
+    if (state === 'done') { void ask('seen').catch(() => {}); return; }
+    if (state !== 'waiting') return;
+    // Asking also keeps the background awake while someone looks.
+    const timer = setInterval(() => void ask('state').then(view => { if (view) tell(view); }, () => {}), 1500);
+    return () => clearInterval(timer);
+  }, [state]);
+  async function authorize() {
+    wait(true); say('');
+    try { tell(await ask('start', { model }) ?? { state: 'failed', problem: `${brand} did not answer. Try again.` }); }
+    catch { tell({ state: 'failed', problem: `${brand} did not answer. Try again.` }); }
+    wait(false);
+  }
+  if (!now) return null;
+  const done = state === 'done', code = state === 'waiting' ? now.code! : '';
   return <main class="device">
     <header><Mark/><strong>{brand}</strong><span class={done ? 'on' : ''}>{done ? 'Connected' : 'Codex'}</span></header>
     <div class="content">
       <h1>{done ? 'You’re connected' : 'Connect your ChatGPT plan'}</h1>
-      {!running && !done && <>
+      {done && <p>The chat is ready on every site.</p>}
+      {!done && !code && <>
         <p>Allow {brand} to contact OpenAI to sign in and use your ChatGPT plan.</p>
-        <button class="primary" onClick={() => authorize()}>Continue with ChatGPT</button>
+        <button class="primary" disabled={busy} onClick={() => void authorize()}>{busy ? 'Getting a code…' : 'Continue with ChatGPT'}</button>
       </>}
       {code && <>
-        <p>Open OpenAI’s verification page and enter this one-time code.</p>
+        <p>Enter this one-time code at OpenAI.</p>
         <div class="code"><output>{code}</output><button onClick={() => navigator.clipboard.writeText(code)
-          .then(() => setStatus('Code copied. Waiting for approval…'), () => setStatus('Select the code to copy it.'))}>Copy</button></div>
-        <a class="primary" href={verification} target="_blank" rel="noopener noreferrer">Open OpenAI verification ↗</a>
-        <p>Keep this tab open while you approve access. If OpenAI asks, enable device-code authorization in ChatGPT security settings.</p>
+          .then(() => say('Copied.'), () => say('Select the code to copy it.'))}>Copy</button></div>
+        <button class="primary" onClick={() => void ask('open').catch(() => say('Could not open OpenAI. Try again.'))}>Open OpenAI ↗</button>
+        <p>{brand} keeps waiting, even if you close this page. If OpenAI asks, turn on device-code sign-in in ChatGPT’s security settings.</p>
       </>}
-      <p role="status">{status}</p>
-      <button class="reset" onClick={() => window.close()}>{done ? 'Close' : 'Cancel'}</button>
+      <p role="status">{hint || (code ? 'Waiting for OpenAI…' : state === 'failed' ? now.problem : '')}</p>
+      <button class="reset" onClick={() => { if (code) void ask('cancel').then(close, close); else close(); }}>{done ? 'Close' : 'Cancel'}</button>
     </div>
   </main>;
 }

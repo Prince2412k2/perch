@@ -29,6 +29,9 @@ export const icons = {
   bigger: "M8.500 4H4v4.500M4 4l5 5M11.500 16H16v-4.500M16 16l-5-5",
   smaller: "M4.500 9H9V4.500M9 9 4 4M15.500 11H11v4.500M11 11l5 5",
   next: "m8 6 4 4-4 4",
+  auto: "M5 4h10a1.500 1.500 0 0 1 1.500 1.500v6a1.500 1.500 0 0 1-1.500 1.500H5a1.500 1.500 0 0 1-1.500-1.500v-6A1.500 1.500 0 0 1 5 4zM7 16.500h6M10 13v3.500",
+  light: "M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM10 2.500v1.500M10 16v1.500M2.500 10H4M16 10h1.500M4.700 4.700l1 1M14.300 14.300l1 1M15.300 4.700l-1 1M5.700 14.300l-1 1",
+  dark: "M16.500 11.800A6.800 6.800 0 0 1 8.200 3.500a6.800 6.800 0 1 0 8.300 8.300z",
 };
 export type IconName = keyof typeof icons;
 export const Icon = ({ name }: { name: IconName }) => <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d={icons[name]}/></svg>;

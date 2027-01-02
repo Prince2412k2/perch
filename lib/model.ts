@@ -68,7 +68,8 @@ export async function modelFor(access: Access): Promise<Model<Api>> {
   if (access.provider === 'api') {
     const service = services[access.via!];
     if (!service) throw new Error('That provider is not available here. Connect again.');
-    const baseUrl = access.baseUrl || service.baseUrl, known = service.models?.[access.model];
+    const known = service.models?.[access.model], baseUrl = access.baseUrl || known?.baseUrl || service.baseUrl;
+    // Some services speak several protocols, each at an address of its own.
     return known ? { ...known, baseUrl } : {
       id: access.model, name: access.model, api: service.api, provider: access.via!, baseUrl, reasoning: false, input: ['text', 'image'],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16000,
@@ -131,6 +132,7 @@ export function streamWith(access: () => Promise<Access>, onRequest?: () => void
     const request: SimpleStreamOptions = {
       ...options, apiKey: secret || 'none', maxTokens: Math.min(model.maxTokens, 16000), maxRetries: 3,
       fetch: async (input: RequestInfo | URL, init?: RequestInit) => withoutKey(secret, await patientFetch(input, { ...init, credentials: !/openrouter\.ai|chatgpt\.com/.test(model.baseUrl) ? 'same-origin' : 'omit' }, patience, onRetry)),
+      ...(model.provider === 'opencode' && options?.sessionId && { headers: { ...options.headers, 'x-opencode-session': options.sessionId } }),
       ...(model.api === 'openai-codex-responses' && { transport: 'sse' as const, headers: { ...options?.headers, originator: 'anybot' } }),
     } as SimpleStreamOptions;
     const speak = model.api === 'openai-codex-responses' ? codex : speakers[model.api] ?? completions;

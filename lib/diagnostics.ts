@@ -14,7 +14,7 @@ const outcomes = new Set<Outcome>([
   'action', 'answer', 'invalid', 'blocked', 'unverified',
 ]);
 const tools = new Set([
-  'read', 'act', 'run_script', 'inspect', 'customize', 'save_tool', 'tabs', 'clone_site', 'shell', 'write_file', 'edit_file', 'view_image', 'run_code', 'network', 'console', 'save_file', 'page_tool', 'screenshot', 'review', 'site_tool',
+  'read', 'act', 'check_possible', 'run_script', 'inspect', 'customize', 'save_tool', 'tabs', 'clone_site', 'shell', 'write_file', 'edit_file', 'view_image', 'run_code', 'network', 'console', 'save_file', 'page_tool', 'screenshot', 'review', 'site_tool',
 ]);
 type Fields = {
   task?: string; provider?: 'codex' | 'openrouter'; tool?: string; outcome?: Outcome;

@@ -6,16 +6,18 @@
 [hidden] { display: none !important; }
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 .root {
-  color-scheme: light dark; direction: ltr; text-align: left; letter-spacing: normal;
+  color-scheme: light; direction: ltr; text-align: left; letter-spacing: normal;
   --ink: #191919; --dim: #000000a3; --on: #fff; --mine: #191919; --mine-ink: #fff; --hover: #0000000f; --line: #0000003d; --pop: #fff; --bad: #a92a1c;
   --shadow: 0 1px 2px #00000014, 0 8px 24px #0000001f; --mark: oklch(.66 .15 305);
   --ease: cubic-bezier(.3, 1.12, .4, 1); --font: 400 14px/20px system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 /* After dark: the same colours, deep and as clear as by day, all lighter than a dark page. */
-@media (prefers-color-scheme: dark) { .root {
+/* theme.ts says when: as the system has it, or as the user chose. */
+.root[data-night] {
+  color-scheme: dark;
   --ink: #f3f3f3; --dim: #ffffffc2; --on: #ffffff1a; --mine: #17181b; --mine-ink: #f3f3f3; --hover: #ffffff17; --line: #ffffff4d; --pop: #2b2c30; --bad: #ffb4a6;
   --shadow: 0 1px 2px #0003, 0 8px 24px #0004;
-} }
+}
 /* Pastels with colour in them: each as full as the others, near what a screen can show this light, and none of them loud.
    Text on them, the dim one too, keeps 4.5 to 1 (colors.test.ts). */
 [data-c=rest] { --c: oklch(.915 .088 90); }
@@ -24,14 +26,12 @@
 [data-c=show] { --c: oklch(.852 .082 304); }
 [data-c=need] { --c: oklch(.866 .078 358); }
 [data-c=wrong] { --c: oklch(.845 .084 36); }
-@media (prefers-color-scheme: dark) {
-  [data-c=rest] { --c: oklch(.405 .063 84); }
-  [data-c=work] { --c: oklch(.39 .07 244); }
-  [data-c=done] { --c: oklch(.39 .066 160); }
-  [data-c=show] { --c: oklch(.39 .088 304); }
-  [data-c=need] { --c: oklch(.395 .091 358); }
-  [data-c=wrong] { --c: oklch(.39 .1 34); }
-}
+[data-night] [data-c=rest] { --c: oklch(.405 .063 84); }
+[data-night] [data-c=work] { --c: oklch(.39 .07 244); }
+[data-night] [data-c=done] { --c: oklch(.39 .066 160); }
+[data-night] [data-c=show] { --c: oklch(.39 .088 304); }
+[data-night] [data-c=need] { --c: oklch(.395 .091 358); }
+[data-night] [data-c=wrong] { --c: oklch(.39 .1 34); }
 
 button, input, textarea, select { font: inherit; color: inherit; border: 0; background: none; outline: none; }
 button { cursor: pointer; }
@@ -310,7 +310,8 @@ textarea::placeholder { color: var(--dim); opacity: 1; white-space: nowrap; over
 .version strong { font-weight: 400; }
 .version[aria-current] strong { font-weight: 500; }
 .foot { position: relative; z-index: 5; flex: none; display: flex; max-height: 50%; padding: 0 24px 12px; }
-.foot > .icon { position: absolute; top: 0; right: 16px; }
+.foot { min-height: 48px; }
+.kit { position: absolute; top: 0; right: 16px; display: flex; gap: 4px; }
 .now { flex: 1; min-width: 0; max-height: 100%; align-self: stretch; overflow: hidden auto; scrollbar-width: none; }
 .now .item .icon { margin-right: -4px; }
 .now summary { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 36px; list-style: none; cursor: pointer; font-size: 12px; color: var(--dim); }

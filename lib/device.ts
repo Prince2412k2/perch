@@ -4,7 +4,7 @@ const issuer = 'https://auth.openai.com';
 // Public client ID used by the Codex device protocol (also used by OpenCode).
 const client = 'app_EMoamEEZ73f0CkXaXp7hrann';
 export const verification = `${issuer}/codex/device`;
-type Device = { id: string; code: string; interval: number };
+export type Device = { id: string; code: string; interval: number };
 export type CodexSettings = Extract<Settings, { provider: 'codex' }>;
 
 function post(path: string, body: Record<string, string> | URLSearchParams, signal: AbortSignal) {

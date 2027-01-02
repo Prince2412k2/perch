@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { ratio } from '../audit';
 
-const css = readFileSync(new URL('./ui.css', import.meta.url), 'utf8'), [day, night] = css.split('@media (prefers-color-scheme: dark) {\n');
+const css = readFileSync(new URL('./ui.css', import.meta.url), 'utf8'), [day, night] = [css.slice(0, css.indexOf('[data-night] [data-c=rest]')), css.slice(css.indexOf('[data-night] [data-c=rest]'))];
 type Rgb = [number, number, number];
 function rgb(l: number, c: number, h: number): Rgb {
   const a = c * Math.cos(h * Math.PI / 180), b = c * Math.sin(h * Math.PI / 180);

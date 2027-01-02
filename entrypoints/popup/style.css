@@ -1,6 +1,7 @@
 * { box-sizing:border-box }
-:root { --ink:#191919; --dim:#000000a3; --white:#fff; --mine:#191919; --mine-ink:#fff; --c:oklch(.943 .054 92); --veil:#0000000f; color-scheme:light dark }
-@media (prefers-color-scheme:dark) { :root { --ink:#f3f3f3; --dim:#ffffffb0; --white:#ffffff1f; --mine:#17181b; --mine-ink:#f3f3f3; --c:oklch(.44 .02 82); --veil:#ffffff17 } select option { background:#2b2c30 } }
+:root { --ink:#191919; --dim:#000000a3; --white:#fff; --mine:#191919; --mine-ink:#fff; --c:oklch(.943 .054 92); --veil:#0000000f; color-scheme:light }
+:root[data-night] { color-scheme:dark; --ink:#f3f3f3; --dim:#ffffffb0; --white:#ffffff1f; --mine:#17181b; --mine-ink:#f3f3f3; --c:oklch(.44 .02 82); --veil:#ffffff17 }
+:root[data-night] select option { background:#2b2c30 }
 body { margin:0; width:374px; background:var(--c); color:var(--ink); font:400 15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; -webkit-font-smoothing:antialiased }
 header { display:flex; align-items:center; gap:10px; padding:16px 20px 6px; font-size:17px }
 header span { margin-left:auto; padding:4px 12px; border-radius:14px; font-size:13px; font-weight:600; background:var(--veil) }

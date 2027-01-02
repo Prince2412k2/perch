@@ -16,6 +16,7 @@ import { MISTRAL_MODELS } from '@earendil-works/pi-ai/providers/mistral.models';
 import { MOONSHOTAI_MODELS } from '@earendil-works/pi-ai/providers/moonshotai.models';
 import { NVIDIA_MODELS } from '@earendil-works/pi-ai/providers/nvidia.models';
 import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models';
+import { OPENCODE_MODELS } from '@earendil-works/pi-ai/providers/opencode.models';
 import { TOGETHER_MODELS } from '@earendil-works/pi-ai/providers/together.models';
 import { VERCEL_AI_GATEWAY_MODELS } from '@earendil-works/pi-ai/providers/vercel-ai-gateway.models';
 import { XAI_MODELS } from '@earendil-works/pi-ai/providers/xai.models';
@@ -46,6 +47,8 @@ register({
   zai: listed('Z.ai (GLM coding plan)', ZAI_MODELS),
   minimax: listed('MiniMax', MINIMAX_MODELS),
   baseten: listed('Baseten', BASETEN_MODELS),
+  // Its free models answer only to OpenCode itself.
+  opencode: listed('OpenCode Zen', Object.fromEntries(Object.entries(OPENCODE_MODELS).filter(([, model]) => model.cost.input > 0)), /^claude-sonnet-[\d-]+$/),
   'vercel-ai-gateway': listed('Vercel AI Gateway', VERCEL_AI_GATEWAY_MODELS, /sonnet/),
   ollama: { name: 'Ollama (this computer)', api: 'openai-completions', baseUrl: 'http://localhost:11434/v1', ownAddress: true, keyless: true },
   lmstudio: { name: 'LM Studio (this computer)', api: 'openai-completions', baseUrl: 'http://localhost:1234/v1', ownAddress: true, keyless: true },

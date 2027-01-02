@@ -33,7 +33,7 @@ const shim = ([origin, role]) => {
   };
   const call = name => (...args) => ask(name, ...args);
   const chrome = {
-    runtime: { id: 'standinstandinstandin', getURL: path => origin + (path.startsWith('/') ? path : `/${path}`), getManifest: () => globalThis.__manifest, getPlatformInfo: async () => ({ os: 'linux' }), lastError: undefined,
+    runtime: { id: 'standinstandinstandin', getURL: path => (role === 'content' && globalThis.__safari ? 'safari-web-extension://x' : origin) + (path.startsWith('/') ? path : `/${path}`), getManifest: () => globalThis.__manifest, getPlatformInfo: async () => ({ os: 'linux' }), lastError: undefined,
       onConnect: on('runtime.onConnect'), onMessage: on('runtime.onMessage'), onInstalled: event(), onStartup: event(), sendMessage: message => ask('runtime.sendMessage', message),
       connect: ({ name }) => { const key = Math.random().toString(36).slice(2), made = port(key, name); void ask('port.open', key, name); return made; } },
     storage: { local: area('local'), session: area('session'), onChanged: on('storage.onChanged') },
@@ -68,7 +68,7 @@ export async function launchStandin(rules, folder) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, ignoreHTTPSErrors: true, // The real chat runs in a world of its own, which the site's policy does not reach. Here it shares the page's.
     bypassCSP: true, ...(process.env.DARK && { colorScheme: 'dark' }), ...(process.env.CALM && { reducedMotion: 'reduce' }) });
   const areas = { local: {}, session: {} }, pages = new Map(), ports = new Map(), scripts = new Map(), debugged = new Map();
-  let serial = 1, active, allowed = false, background, trouble = [];
+  let muted = false, serial = 1, active, allowed = false, background, trouble = [];
   const roleOf = url => url.startsWith(`${origin}/background.html`) ? 'background' : url.startsWith(origin) ? 'page' : 'content';
   const tabOf = page => ({ id: pages.get(page), windowId: 1, index: pages.get(page), title: '', url: page.url(), active: page === active, status: 'complete', incognito: false });
   const full = async page => ({ ...tabOf(page), title: await page.title().catch(() => '') });
@@ -79,10 +79,10 @@ export async function launchStandin(rules, folder) {
     'storage.get': async (_page, area, keys) => keys === null ? areas[area] : Object.fromEntries([keys].flat().filter(key => key in areas[area]).map(key => [key, areas[area][key]])),
     'storage.set': async (_page, area, values) => { const changes = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { oldValue: areas[area][key], newValue: value }])); Object.assign(areas[area], values); tell('storage.onChanged', changes, area); },
     'storage.remove': async (_page, area, keys) => { const changes = {}; for (const key of [keys].flat()) { changes[key] = { oldValue: areas[area][key] }; delete areas[area][key]; } tell('storage.onChanged', changes, area); },
-    'port.open': async (page, key, name) => { ports.set(key, page); await hear(background, 'port.open', key, name, { id, url: page.url(), frameId: 0, ...(roleOf(page.url()) === 'content' && { tab: tabOf(page) }) }); },
+    'port.open': async (page, key, name) => { if (muted) return; ports.set(key, page); await hear(background, 'port.open', key, name, { id, url: page.url(), frameId: 0, ...(roleOf(page.url()) === 'content' && { tab: tabOf(page) }) }); },
     'port.post': async (page, key, role, message) => { const to = page === background ? ports.get(key) : background; if (to && !to.isClosed()) await hear(to, 'port.post', key, message).catch(() => {}); },
     'port.close': async (page, key) => { const to = page === background ? ports.get(key) : background; ports.delete(key); if (to) await hear(to, 'port.close', key).catch(() => {}); },
-    'runtime.sendMessage': async (page, message) => hear(background, 'message', message, { id, url: page.url(), frameId: 0, ...(roleOf(page.url()) === 'content' && { tab: tabOf(page) }) }),
+    'runtime.sendMessage': async (page, message) => hear(background, 'message', message, { id, url: page.url(), frameId: 0, tab: tabOf(page) }),
     'tabs.get': async (_page, tab) => full(pageOf(tab)),
     'tabs.getCurrent': async page => full(page),
     'tabs.query': async (_page, how) => Promise.all([...pages.keys()].filter(page => !page.isClosed() && (!how.active || page === active)).map(full)),
@@ -109,7 +109,7 @@ export async function launchStandin(rules, folder) {
   });
   const overlay = readFileSync(join(folder, 'content-scripts/overlay.js'), 'utf8');
   // A website gets the interface, the user's scripts and then the chat, in that order, before its own code.
-  await context.addInitScript({ content: `if (top === self && location.origin !== ${JSON.stringify(origin)} && /^http/.test(location.protocol)) { globalThis.__manifest = ${JSON.stringify(manifest)}; (${shim})([${JSON.stringify(origin)}, 'content']); ${overlay} }
+  await context.addInitScript({ content: `if (top === self && location.origin !== ${JSON.stringify(origin)} && /^http/.test(location.protocol)) { globalThis.__manifest = ${JSON.stringify(manifest)}; globalThis.__safari = ${!!process.env.SAFARI}; (${shim})([${JSON.stringify(origin)}, 'content']); ${overlay} }
     else if (top === self && location.origin === ${JSON.stringify(origin)}) { globalThis.__manifest = ${JSON.stringify(manifest)}; (${shim})([${JSON.stringify(origin)}, location.pathname === '/background.html' ? 'background' : 'page']); }` });
   async function front(page) { active = page; await page.bringToFront(); if (background) void hear(background, 'tabs.onActivated', { tabId: pages.get(page) }).catch(() => {}); }
   const arm = new Map();
@@ -137,6 +137,6 @@ export async function launchStandin(rules, folder) {
   context.on('page', page => { void add(page).then(() => front(page)); });
   const open = context.newPage.bind(context);
   context.newPage = async () => { const page = await open(); await add(page); await front(page); const bring = page.bringToFront.bind(page); page.bringToFront = async () => { active = page; await bring(); await hear(background, 'tabs.onActivated', { tabId: pages.get(page) }).catch(() => {}); }; return page; };
-  return { context, id, origin, areas, ext: background, errors: async () => trouble, allowCode: async on => { allowed = on; for (const page of pages.keys()) await rearm(page); }, worker: async () => background,
+  return { /** As when the browser keeps a connection open behind which nobody is left. */ mute: on => { muted = on; if (on) ports.clear(); }, /** A second copy of the chat on a page. */ inject: page => page.evaluate(overlay), context, id, origin, areas, ext: background, errors: async () => trouble, allowCode: async on => { allowed = on; for (const page of pages.keys()) await rearm(page); }, worker: async () => background,
     kill: async () => { for (const [key, page] of ports) { ports.delete(key); void hear(page, 'port.close', key).catch(() => {}); } await background.reload(); }, close: async () => { await browser.close(); files.close(); } };
 }

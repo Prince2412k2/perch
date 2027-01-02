@@ -1,6 +1,6 @@
 // Owns the chats, one for each site. Pages come and go; they only show the chat and carry out page commands.
 import init, { Files, run as runPipeline } from '../runtime/pkg/anybot_shell';
-import { refreshCodex, type CodexSettings } from '../lib/device';
+import { pollDevice, refreshCodex, startDevice, verification, type CodexSettings } from '../lib/device';
 import { logDiagnostic } from '../lib/diagnostics';
 import type { Host } from '../lib/driver';
 import { builder } from '../lib/build';
@@ -16,6 +16,7 @@ import { kv, within } from '../lib/kv';
 import { modelChoices, modelName, type Access } from '../lib/model';
 import '../lib/providers';
 import { signIn } from '../lib/oauth';
+import { createSignIn } from '../lib/signin';
 import { chatAfter, siteOf } from '../lib/chats';
 import { memoryFor } from '../lib/learn';
 import { createSession, type Attachment, type Command, type Panel, type Session, type View } from '../lib/session';
@@ -175,7 +176,8 @@ export default defineBackground(() => {
       async pageItself(command, arg) {
         const deadline = Date.now() + 15000;
         const mutates = /^(click|set|press|attach|save)$/.test(command);
-        for (let tries = 0; ; tries++) {
+        for (let tries = 0, injected = false; ; tries++) {
+          let absent = false;
           const { id, url, pendingUrl } = await tab() as { id?: number; url?: string; pendingUrl?: string };
           if (input?.dialog()) throw new Error(`The page asks: ${JSON.stringify(input.dialog()!.message)}. It stands still until that is answered.`);
           if (!web(pendingUrl ?? url) && !web(url)) throw new Error('This is a browser page that cannot be operated. Use tabs to open a website.');
@@ -186,11 +188,13 @@ export default defineBackground(() => {
           } catch (error) {
             // The page received the command and then went away: the action navigated. Never repeat it.
             if (mutates && !/Receiving end does not exist|Could not establish connection/i.test((error as Error).message)) return {} as any;
+            absent = true;
           }
           if (reply?.error) throw new Error(reply.error);
           if (reply && 'value' in reply) return reply.value;
           if (Date.now() > deadline) throw new Error('The page does not respond. It may be blocked by the browser or show an error.');
-          if (tries === 8) await inject(id!);
+          // Never beside a copy that is there and only slow: the newer one would take the chat's place.
+          if (absent && tries >= 8 && !injected) { injected = true; await inject(id!); }
           await sleep(120);
         }
       },
@@ -486,8 +490,52 @@ export default defineBackground(() => {
     await files.replace(origin, '/site', copy.entries, { code: true });
     showAll(origin);
   }
+  // ---- Signing in to a ChatGPT plan. The page only shows the code; the waiting is done here.
+  const codexPage = browser.runtime.getURL('/codex.html');
+  let codexBeat: ReturnType<typeof setInterval> | undefined, codexAt = 0;
+  const codexLogin = createSignIn({
+    store: { get: async () => (await browser.storage.session?.get('codexLogin'))?.codexLogin as any, set: async codexLogin => { await browser.storage.session?.set({ codexLogin }); } },
+    start: startDevice, poll: pollDevice, save: saveSettings,
+    awake(on) {
+      clearInterval(codexBeat);
+      if (!on) return void browser.alarms.clear('codex');
+      codexBeat = setInterval(() => void browser.runtime.getPlatformInfo(), 20000);
+      void browser.alarms.create('codex', { periodInMinutes: 0.5 });
+    },
+    log(event) {
+      if (event === 'ready') { codexAt = Date.now(); return void logDiagnostic('auth.device_ready', { provider: 'codex', outcome: 'ok' }); }
+      void logDiagnostic('auth.finished', { provider: 'codex', outcome: event, ...(codexAt && { ms: Date.now() - codexAt }) });
+    },
+    finished: ({ page, opened }) => void (async () => {
+      // Back to our page, which says that it worked: where it still is, else in place of OpenAI's, else in a new tab.
+      const found = async (id?: number) => id === undefined ? undefined : await browser.tabs.get(id).catch(() => undefined);
+      const [ours, theirs] = [await found(page), await found(opened)], at = (tab?: { url?: string }) => tab?.url ?? '';
+      const openai = (tab?: { url?: string }) => { try { return /(^|\.)openai\.com$/.test(new URL(at(tab)).hostname); } catch { return false; } };
+      if (ours && at(ours).startsWith(codexPage)) await browser.tabs.update(ours.id!, { active: true });
+      else if (openai(ours)) await browser.tabs.update(ours!.id!, { url: codexPage, active: true });
+      else if (openai(theirs)) await browser.tabs.update(theirs!.id!, { url: codexPage, active: true });
+      else await browser.tabs.create({ url: codexPage });
+    })().catch(() => {}),
+  });
+  browser.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.type !== 'codex' || sender.id !== browser.runtime.id || !sender.url?.startsWith(codexPage)) return;
+    const tab = sender.tab?.id, model = typeof message.model === 'string' && message.model ? message.model : undefined;
+    void (async () => {
+      if (message.do === 'start' && model) { void logDiagnostic('auth.started', { provider: 'codex' }); await codexLogin.start(model, tab); }
+      // Always a tab of its own, opened by the extension: Safari may follow a link in the same one.
+      if (message.do === 'open') await codexLogin.note({ page: tab, opened: (await browser.tabs.create({ url: verification })).id });
+      if (message.do === 'here') await codexLogin.note({ page: tab, ...(model && { model }) });
+      if (message.do === 'cancel') await codexLogin.cancel();
+      const view = await codexLogin.view();
+      if (message.do === 'seen') await codexLogin.forget();
+      return view;
+    })().then(respond, () => respond({ state: 'failed', problem: 'Something went wrong. Try again.' }));
+    return true;
+  });
+  void codexLogin.resume();
+
   // Registered synchronously, or the browser would not wake the worker for it.
-  browser.alarms.onAlarm.addListener(() => {});
+  browser.alarms.onAlarm.addListener(({ name }) => { if (name === 'codex') void codexLogin.resume(); });
 
   void registerAll();
   const restored = (async () => {

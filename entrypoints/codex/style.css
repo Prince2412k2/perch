@@ -3,4 +3,3 @@ body { width:auto; min-height:100vh }
 .code { display:flex; align-items:center; justify-content:space-between; padding:8px 8px 8px 20px; background:var(--white); border-radius:26px; margin:18px 0 }
 .code output { font:650 23px ui-monospace,monospace; letter-spacing:1px }
 .code button { width:auto; margin:0; background:var(--veil) }
-.device a.primary { display:grid; place-items:center; text-decoration:none; margin:0 0 14px }
